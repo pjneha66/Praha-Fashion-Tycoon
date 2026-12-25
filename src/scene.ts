@@ -33,11 +33,41 @@ import {
   createFoliage,
   createSmokeVolume,
   createWaterMaterial,
+  fxTime,
   getNonCSMClone,
   loadPhotoscannedSet,
   tileSource,
   type PhotoscannedSet,
 } from './effects.ts';
+import {
+  SKY_PALETTES,
+  addCaustics,
+  createParticleSystem,
+  createSdfStatue,
+  createSkyDome,
+  createSkyEnvironment,
+  createWaterfallMaterial,
+  type SkyPalette,
+} from './fx-nature.ts';
+import {
+  createBalustrade,
+  createBanners,
+  createBlossomGrove,
+  createCliffBackdrop,
+  createGrassField,
+  createHangingIvy,
+  createKoiSchool,
+  createPalaceAndColonnade,
+  getLanternPaperMaterial,
+  getWoodMaterial,
+} from './garden.ts';
+import {
+  createFlowMapTexture,
+  getMistTexture,
+  getMossGroundTextureSet,
+  getPetalTexture,
+  getPondPebbleTextureSet,
+} from './procedural.ts';
 
 export type SceneMode = 'atelier' | 'boutique' | 'runway';
 export type CameraView = 'front' | 'side' | 'rear' | 'orbit' | 'portrait' | 'detail';
@@ -104,6 +134,14 @@ const THUMB_WIDTH = 320;
 const THUMB_HEIGHT = 400;
 const RUNWAY_START_Z = -10.35;
 const RUNWAY_FRONT_Z = 1.85;
+// Low golden-hour sun behind the palace, aligned between the cliff waterfalls.
+const RUNWAY_SUN_POSITION = new THREE.Vector3(-11.0, 3.4, -17.0);
+const RUNWAY_SUN_DIRECTION = RUNWAY_SUN_POSITION.clone().normalize();
+// Sun directions for the atelier and boutique garden skies (position = direction * distance).
+const ATELIER_SKY_SUN_POSITION = new THREE.Vector3(3.2, 5.2, -30.0);
+const ATELIER_SKY_SUN_DIRECTION = ATELIER_SKY_SUN_POSITION.clone().normalize();
+const BOUTIQUE_SKY_SUN_POSITION = new THREE.Vector3(-4.8, 4.4, -28.0);
+const BOUTIQUE_SKY_SUN_DIRECTION = BOUTIQUE_SKY_SUN_POSITION.clone().normalize();
 
 // ---------------------------------------------------------------------------
 // Texture helpers
@@ -628,8 +666,11 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   scene.background = new THREE.Color('#e8e4dc');
   const studioEnv = renderer instanceof THREE.WebGLRenderer ? createStudioEnvironment(renderer) : null;
   const envTexture = studioEnv ? studioEnv.texture : environmentTexture();
+  const runwaySkyEnv = webglRenderer ? createSkyEnvironment(webglRenderer, RUNWAY_SUN_DIRECTION.clone(), SKY_PALETTES.golden, 0.42) : null;
+  const atelierSkyEnv = webglRenderer ? createSkyEnvironment(webglRenderer, ATELIER_SKY_SUN_DIRECTION.clone(), SKY_PALETTES.ivory, 0.46) : null;
   scene.environment = envTexture;
   scene.environmentIntensity = 0.45;
+  scene.fog = new THREE.FogExp2('#e3a578', 0);
 
   const camera = new THREE.PerspectiveCamera(33, 1, 0.1, 90);
   camera.position.set(0, 1.0, 4.25);
@@ -725,6 +766,266 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     return envMaterial(color, 0.42, 0.05, { emissive: new THREE.Color(color), emissiveIntensity: intensity });
   }
 
+  // ---- Shared scanned palace materials, garden systems & staging helpers ----
+  const tileOwned = (source: THREE.Texture | null | undefined, rx: number, ry: number, ox = 0, oy = 0): THREE.Texture | undefined => {
+    const copy = tileSource(source ?? null, rx, ry, ox, oy);
+    if (!copy) return undefined;
+    ownedTextures.push(copy);
+    return copy;
+  };
+  const sharedMarble = runwayScans?.marble ?? null;
+  const sharedGranite = runwayScans?.granite ?? null;
+
+  const palaceStoneMap = tileOwned(sharedMarble?.map, 1.4, 2.6);
+  const palaceStoneNormal = tileOwned(sharedMarble?.normalMap, 1.4, 2.6);
+  const palaceStoneRough = tileOwned(sharedMarble?.roughnessMap, 1.4, 2.6);
+  const palaceStoneHeight = tileOwned(sharedMarble?.heightMap, 1.4, 2.6);
+  const palaceStoneMat = new THREE.MeshStandardMaterial({
+    color: '#e2d2bc',
+    ...(palaceStoneMap ? { map: palaceStoneMap } : {}),
+    ...(palaceStoneNormal ? { normalMap: palaceStoneNormal } : {}),
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    ...(palaceStoneRough ? { roughnessMap: palaceStoneRough } : {}),
+    roughness: 0.4,
+    metalness: 0.06,
+    envMapIntensity: 0.65,
+  });
+  palaceStoneMat.name = 'palace-photoscanned-marble';
+  ownedMaterials.push(palaceStoneMat);
+  if (palaceStoneHeight) addParallaxOcclusion(palaceStoneMat, { heightMap: palaceStoneHeight, scale: 0.016, steps: 8 });
+  const palaceDarkMap = tileOwned(sharedGranite?.map, 1.6, 2.2);
+  const palaceDarkNormal = tileOwned(sharedGranite?.normalMap, 1.6, 2.2);
+  const palaceDarkMat = new THREE.MeshStandardMaterial({
+    color: '#7a7068',
+    ...(palaceDarkMap ? { map: palaceDarkMap } : {}),
+    ...(palaceDarkNormal ? { normalMap: palaceDarkNormal } : {}),
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.6,
+    metalness: 0.12,
+    envMapIntensity: 0.5,
+  });
+  palaceDarkMat.name = 'palace-photoscanned-granite';
+  ownedMaterials.push(palaceDarkMat);
+  const inlayGold = new THREE.MeshStandardMaterial({ color: '#c9a25c', roughness: 0.24, metalness: 0.96, envMapIntensity: 0.9 });
+  const inlayDark = new THREE.MeshStandardMaterial({ color: '#23252d', roughness: 0.3, metalness: 0.7, envMapIntensity: 0.7 });
+  ownedMaterials.push(inlayGold, inlayDark);
+
+  const mossGroundSet = getMossGroundTextureSet();
+  const mossPavingMat = new THREE.MeshStandardMaterial({
+    color: '#8e9a78',
+    ...(mossGroundSet.map ? { map: mossGroundSet.map } : {}),
+    ...(mossGroundSet.normalMap ? { normalMap: mossGroundSet.normalMap } : {}),
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 0.95,
+    metalness: 0.02,
+    envMapIntensity: 0.32,
+  });
+  mossPavingMat.name = 'moss-valley-floor-shared';
+  ownedMaterials.push(mossPavingMat);
+  const granitePavingMap = tileOwned(sharedGranite?.map, 1, 1);
+  const granitePavingNormal = tileOwned(sharedGranite?.normalMap, 1, 1);
+  const granitePavingRough = tileOwned(sharedGranite?.roughnessMap, 1, 1);
+  const granitePavingMat = new THREE.MeshStandardMaterial({
+    color: '#8c8278',
+    ...(granitePavingMap ? { map: granitePavingMap } : {}),
+    ...(granitePavingNormal ? { normalMap: granitePavingNormal } : {}),
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    ...(granitePavingRough ? { roughnessMap: granitePavingRough } : {}),
+    roughness: 0.6,
+    metalness: 0.1,
+    envMapIntensity: 0.42,
+  });
+  granitePavingMat.name = 'courtyard-granite-paving-shared';
+  ownedMaterials.push(granitePavingMat);
+  const pebbleGroundSet = getPondPebbleTextureSet();
+  const pebbleFloorMap = tileOwned(pebbleGroundSet.map, 1, 1);
+  const pebbleFloorNormal = tileOwned(pebbleGroundSet.normalMap, 1, 1);
+  const koiPoolFloorMat = new THREE.MeshStandardMaterial({
+    color: '#9a8468',
+    ...(pebbleFloorMap ? { map: pebbleFloorMap } : {}),
+    ...(pebbleFloorNormal ? { normalMap: pebbleFloorNormal } : {}),
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.84,
+    metalness: 0.03,
+    envMapIntensity: 0.35,
+  });
+  koiPoolFloorMat.name = 'koi-pool-pebble-caustics';
+  ownedMaterials.push(koiPoolFloorMat);
+  addCaustics(koiPoolFloorMat, { strength: 0.9, color: '#ffd28c' });
+
+  const sharedWaterFlow = sceneTexture(createFlowMapTexture(0, -1, 0.5));
+  const sharedRillFallFlow = sceneTexture(createFlowMapTexture(0, -1, 0.95));
+  const sharedCliffFallFlow = sceneTexture(createFlowMapTexture(0, -1, 0.8));
+  const rillWaterfallMat = createWaterfallMaterial({
+    flowMap: sharedRillFallFlow,
+    speed: 1.15,
+    opacity: 0.85,
+    color: '#1c3d47',
+    foamColor: '#e8d8c2',
+    sunDirection: RUNWAY_SUN_DIRECTION,
+  });
+  ownedMaterials.push(rillWaterfallMat);
+  const cliffWaterfallMat = createWaterfallMaterial({
+    flowMap: sharedCliffFallFlow,
+    speed: 0.8,
+    opacity: 0.7,
+    color: '#27424b',
+    foamColor: '#ecd5ba',
+    sunDirection: RUNWAY_SUN_DIRECTION,
+  });
+  ownedMaterials.push(cliffWaterfallMat);
+  const petalTex = getPetalTexture();
+  const mistTex = getMistTexture();
+
+  const particleSystems: THREE.Points[] = [];
+  const waterMaterials: THREE.ShaderMaterial[] = [];
+  const skyDomes: Partial<Record<SceneMode, ReturnType<typeof createSkyDome>>> = {};
+  const koiSchools: Partial<Record<SceneMode, ReturnType<typeof createKoiSchool>>> = {};
+  const rippleSimulation: RippleSimulation | null = webglRenderer ? new RippleSimulation(64, 320) : null;
+  let atelierReflector: Reflector | null = null;
+  let atelierWaterMaterial: THREE.ShaderMaterial | null = null;
+  let boutiqueReflector: Reflector | null = null;
+  let boutiqueWaterMaterial: THREE.ShaderMaterial | null = null;
+  let runwayReflector: Reflector | null = null;
+  let waterMaterial: THREE.ShaderMaterial | null = null;
+  let runwayPostFX: RunwayPostFX | null = null;
+  let waterfallDropTimer = 0;
+  let ambientRippleTimer = 0;
+  const waterMeshes: THREE.Mesh[] = [];
+  const smokeVolumes: Array<{ mesh: THREE.Mesh; material: THREE.ShaderMaterial; inverse: THREE.Matrix4 }> = [];
+  const gtaoHidden: THREE.Object3D[] = [];
+  const atelierGtaoHidden: THREE.Object3D[] = [];
+  const boutiqueGtaoHidden: THREE.Object3D[] = [];
+  const runwayGodAnchors: Array<{ position: THREE.Vector3; intensity: number }> = [
+    { position: RUNWAY_SUN_POSITION.clone(), intensity: 0.95 },
+    { position: new THREE.Vector3(0, 6.5, -8.2), intensity: 0.6 },
+    { position: new THREE.Vector3(0.4, 7.0, 1.0), intensity: 0.14 },
+  ];
+  const atelierGodAnchors: Array<{ position: THREE.Vector3; intensity: number }> = [
+    { position: ATELIER_SKY_SUN_POSITION.clone(), intensity: 0.85 },
+    { position: new THREE.Vector3(0, 3.4, -8.3), intensity: 0.5 },
+    { position: new THREE.Vector3(0.4, 2.0, 3.0), intensity: 0.12 },
+  ];
+  const boutiqueGodAnchors: Array<{ position: THREE.Vector3; intensity: number }> = [
+    { position: BOUTIQUE_SKY_SUN_POSITION.clone(), intensity: 0.8 },
+    { position: new THREE.Vector3(0, 3.6, -8.3), intensity: 0.55 },
+    { position: new THREE.Vector3(0, 2.4, 2.6), intensity: 0.12 },
+  ];
+
+  const palaceTemplate = createPalaceAndColonnade(palaceStoneMat, palaceDarkMat, inlayGold);
+
+  const scaleGeometryUv = (geometry: THREE.BufferGeometry, sx: number, sy: number): THREE.BufferGeometry => {
+    const uv = geometry.attributes.uv as THREE.BufferAttribute | undefined;
+    if (uv) {
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy);
+      uv.needsUpdate = true;
+    }
+    return geometry;
+  };
+  const addGroundRect = (target: THREE.Object3D, x0: number, x1: number, z0: number, z1: number, material: THREE.Material, y = -0.035, tile = 3.4): THREE.Mesh => {
+    const w = x1 - x0;
+    const d = z1 - z0;
+    const geo = scaleGeometryUv(new THREE.PlaneGeometry(w, d), w / tile, d / tile);
+    const mesh = createMesh(target, geo, material, [(x0 + x1) / 2, y, (z0 + z1) / 2], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
+    mesh.name = 'garden-moss-ground';
+    return mesh;
+  };
+  const addParticle = (target: THREE.Group, options: Parameters<typeof createParticleSystem>[0], hidden?: THREE.Object3D[]): THREE.Points => {
+    const system = createParticleSystem(options);
+    target.add(system);
+    particleSystems.push(system);
+    const material = system.material as THREE.ShaderMaterial;
+    ownedMaterials.push(material);
+    hidden?.push(system);
+    return system;
+  };
+  const addLanternLights = (target: THREE.Group, points: Array<{ position: THREE.Vector3; intensity: number; radius: number }>): void => {
+    for (const lightPoint of points) {
+      const lanternLight = new THREE.PointLight(0xffb066, lightPoint.intensity, lightPoint.radius, 2);
+      lanternLight.position.copy(lightPoint.position);
+      target.add(lanternLight);
+    }
+  };
+  const addGuardianLion = (
+    target: THREE.Group,
+    x: number,
+    z: number,
+    options: { sunDirection: THREE.Vector3; sunColor: string; ambientColor: string; rotationY: number; layerOne: boolean; hidden: THREE.Object3D[] },
+  ): void => {
+    createMesh(target, new THREE.BoxGeometry(0.92, 1.12, 0.92), palaceStoneMat, [x, 0.56, z], [0, 0, 0], [1, 1, 1], true, true);
+    createMesh(target, new THREE.BoxGeometry(1.02, 0.12, 1.02), inlayGold, [x, 1.16, z], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(target, new THREE.BoxGeometry(0.78, 0.06, 0.78), inlayGold, [x, 0.86, z], [0, 0, 0], [1, 1, 1], false, false);
+    createMesh(target, new THREE.BoxGeometry(1.02, 0.16, 1.02), palaceDarkMat, [x, 0.08, z], [0, 0, 0], [1, 1, 1], true, true);
+    const guardian = createSdfStatue({
+      sunDirection: options.sunDirection,
+      stoneColor: '#e0d3bf',
+      sunColor: options.sunColor,
+      ambientColor: options.ambientColor,
+      scale: 1.22,
+    });
+    guardian.position.set(x, 1.91, z);
+    guardian.rotation.y = options.rotationY;
+    if (options.layerOne) guardian.layers.set(1);
+    target.add(guardian);
+    options.hidden.push(guardian);
+  };
+  const addIvyMesh = (target: THREE.Group, anchors: Parameters<typeof createHangingIvy>[0], layerOne = true, seed?: number): void => {
+    const ivy = createHangingIvy(anchors, seed);
+    if (!ivy) return;
+    if (layerOne) ivy.layers.set(1);
+    target.add(ivy);
+  };
+  const addCliffScenery = (
+    target: THREE.Group,
+    cliffs: ReturnType<typeof createCliffBackdrop>,
+    ivyAnchors: Parameters<typeof createHangingIvy>[0],
+    hidden: THREE.Object3D[],
+    mistCount = 60,
+  ): void => {
+    target.add(cliffs.group);
+    cliffs.group.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) object.layers.set(1);
+    });
+    ivyAnchors.push(...cliffs.ivyAnchors);
+    for (const fall of cliffs.waterfalls) {
+      const height = fall.topY - fall.bottomY;
+      const sheet = createMesh(
+        target,
+        new THREE.PlaneGeometry(fall.width, height, 1, 8),
+        cliffWaterfallMat,
+        [fall.x, fall.bottomY + height / 2, fall.z],
+        [0, fall.x < 0 ? 0.1 : -0.1, 0],
+        [1, 1, 1],
+        false,
+        false,
+      );
+      sheet.layers.set(1);
+      sheet.renderOrder = 4;
+      sheet.name = 'cliff-waterfall';
+      hidden.push(sheet);
+    }
+    if (mistTex) {
+      for (const origin of cliffs.mistOrigins) {
+        addParticle(
+          target,
+          {
+            kind: 'mist',
+            count: mistCount,
+            texture: mistTex,
+            origin,
+            area: [3.0, 3.2, 1.6],
+            size: 0.95,
+            opacity: 0.22,
+            color: '#ffe2c8',
+            seed: 51 + Math.round(origin[0] * 3 + origin[2]),
+            speed: 0.32,
+          },
+          hidden,
+        );
+      }
+    }
+  };
+
   const atelierGroup = new THREE.Group();
   atelierGroup.name = 'atelier';
   const boutiqueGroup = new THREE.Group();
@@ -738,6 +1039,13 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   ownedMaterials.push(shadowMat);
 
   // ------------------------------- Atelier -------------------------------
+  // Clean 360° cyclorama studio (shown in Product photography mode)
+  const atelierStudio: {
+    backdrop: THREE.Mesh | null;
+    floor: THREE.Mesh | null;
+    disc: THREE.Mesh | null;
+    ring: THREE.Mesh | null;
+  } = { backdrop: null, floor: null, disc: null, ring: null };
   const atelierProps = new THREE.Group();
   atelierProps.name = 'studio-lighting-rig';
   atelierGroup.add(atelierProps);
@@ -757,17 +1065,21 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     studioFloor.receiveShadow = true;
     studioFloor.name = 'studio-base-floor';
     atelierGroup.add(studioFloor);
+    atelierStudio.floor = studioFloor;
     // Seamless 360° cyclorama so every camera angle stays inside the studio
     backdropMaterial = new THREE.MeshBasicMaterial({ map: atelierBackdrops.ivory, side: THREE.BackSide });
     ownedMaterials.push(backdropMaterial);
     const backdrop = createMesh(atelierGroup, new THREE.CylinderGeometry(5.55, 5.55, 6.6, 56, 1, true), backdropMaterial, [0, 2.7, 0], [0, 0, 0], [1, 1, 1], false, false);
     backdrop.name = 'studio-backdrop';
+    atelierStudio.backdrop = backdrop;
     // Flush studio floor disc
     const floorDisc = createMesh(atelierGroup, new THREE.CircleGeometry(2.6, 64), envMaterial('#dcd6cb', 0.88), [0, 0.001, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
     floorDisc.name = 'studio-floor';
+    atelierStudio.disc = floorDisc;
     // Subtle floor ring line
     const ring = createMesh(atelierGroup, new THREE.RingGeometry(1.02, 1.04, 64), envMaterial('#c6bdaf', 0.8), [0, 0.002, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
     ring.name = 'studio-floor-ring';
+    atelierStudio.ring = ring;
   }
   const atelierShadow = createMesh(atelierGroup, new THREE.PlaneGeometry(1.45, 1.45), shadowMat, [0, 0.004, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
   atelierShadow.name = 'atelier-contact-shadow';
@@ -789,66 +1101,673 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         createMesh(atelierProps, new THREE.CylinderGeometry(0.015, 0.018, 0.72, 8), softboxFrameMat, [side * 3.25 + Math.cos(angle) * 0.24, 0.28, -0.78 + Math.sin(angle) * 0.24], [Math.sin(angle) * 0.65, 0, -Math.cos(angle) * 0.65], [1, 1, 1], false, false);
       }
     }
+  }
 
+  // Open-air palace courtyard studio (normal Atelier mode): polished marble dais inside a koi moat,
+  // shape-grammar palace gate and cloister, SDF guardians, blossom grove, cliffs, waterfall and sky.
+  const atelierGarden = new THREE.Group();
+  atelierGarden.name = 'atelier-palace-courtyard';
+  atelierGroup.add(atelierGarden);
+  const ATELIER_MOAT_OUTER = 4.3;
+  {
+    const daisRadius = 2.78;
+    const moatOuter = ATELIER_MOAT_OUTER;
+    const waterY = -0.095;
+    const moatFloorY = -0.42;
+
+    // Polished photoscanned marble dais with clearcoat flakes and gold inlays
+    const daisMap = tileOwned(sharedMarble?.map, 1.3, 1.3);
+    const daisNormal = tileOwned(sharedMarble?.normalMap, 1.3, 1.3);
+    const daisRough = tileOwned(sharedMarble?.roughnessMap, 1.3, 1.3);
+    const atelierDaisMat = new THREE.MeshPhysicalMaterial({
+      color: '#e6dbca',
+      ...(daisMap ? { map: daisMap } : {}),
+      ...(daisNormal ? { normalMap: daisNormal } : {}),
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      ...(daisRough ? { roughnessMap: daisRough } : {}),
+      roughness: 0.24,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.055,
+      envMapIntensity: 0.32,
+    });
+    atelierDaisMat.name = 'atelier-marble-dais';
+    ownedMaterials.push(atelierDaisMat);
+    addClearcoatFlakes(atelierDaisMat, { scale: 44, strength: 0.18, sparkle: 0.55, tint: '#ffe7c6', lightDirection: [-0.3, 0.82, 0.48] });
+    const dais = new THREE.Mesh(new THREE.CylinderGeometry(daisRadius, daisRadius, 0.62, 96), atelierDaisMat);
+    dais.position.set(0, -0.31, 0);
+    dais.receiveShadow = true;
+    dais.name = 'atelier-marble-dais';
+    atelierGarden.add(dais);
+    createMesh(atelierGarden, new THREE.RingGeometry(2.58, 2.72, 96), inlayGold, [0, 0.004, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    createMesh(atelierGarden, new THREE.RingGeometry(1.02, 1.048, 96), inlayGold, [0, 0.004, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    createMesh(atelierGarden, new THREE.RingGeometry(0.56, 0.59, 64), inlayDark, [0, 0.0035, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+
+    // Sunken koi moat: pebble floor with caustics, basin wall, marble coping, planar reflection + refraction
+    const moatFloorGeo = scaleGeometryUv(new THREE.RingGeometry(daisRadius + 0.02, moatOuter, 96, 4), (moatOuter * 2) / 0.78, (moatOuter * 2) / 0.78);
+    const moatFloor = createMesh(atelierGarden, moatFloorGeo, koiPoolFloorMat, [0, moatFloorY, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    moatFloor.name = 'atelier-koi-moat-floor';
+    const basinMat = new THREE.MeshStandardMaterial({ color: '#3a383f', roughness: 0.58, metalness: 0.5, envMapIntensity: 0.4, side: THREE.DoubleSide });
+    ownedMaterials.push(basinMat);
+    const outerWall = createMesh(atelierGarden, new THREE.CylinderGeometry(moatOuter, moatOuter, 0.4, 96, 1, true), basinMat, [0, -0.2, 0], [0, 0, 0], [1, 1, 1], false, true);
+    outerWall.name = 'atelier-moat-outer-wall';
+    const copingGeo = scaleGeometryUv(new THREE.RingGeometry(moatOuter, moatOuter + 0.24, 96, 1), 1.2, 1.2);
+    createMesh(atelierGarden, copingGeo, palaceStoneMat, [0, 0.004, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true).name = 'atelier-moat-coping';
+    createMesh(atelierGarden, new THREE.RingGeometry(moatOuter + 0.04, moatOuter + 0.08, 96), inlayGold, [0, 0.008, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+
+    // Paved granite courtyard ring and mossy valley floor
+    const courtyardGeo = scaleGeometryUv(new THREE.RingGeometry(moatOuter + 0.24, 9.3, 96, 6), (9.3 * 2) / 2.2, (9.3 * 2) / 2.2);
+    createMesh(atelierGarden, courtyardGeo, granitePavingMat, [0, -0.002, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true).name = 'atelier-courtyard-paving';
+    const mossGeo = scaleGeometryUv(new THREE.RingGeometry(moatOuter + 0.24, 48, 72, 6), (48 * 2) / 3.4, (48 * 2) / 3.4);
+    createMesh(atelierGarden, mossGeo, mossPavingMat, [0, -0.032, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true).name = 'atelier-moss-ground';
+
+    if (webglRenderer) {
+      atelierReflector = new Reflector(new THREE.CircleGeometry(moatOuter - 0.005, 64), {
+        clipBias: 0.003,
+        textureWidth: 512,
+        textureHeight: 512,
+        color: 0xffffff,
+        multisample: 0,
+      });
+      atelierReflector.rotation.x = -Math.PI / 2;
+      atelierReflector.position.set(0, waterY - 0.016, 0);
+      atelierReflector.renderOrder = -100;
+      atelierReflector.name = 'atelier-planar-reflector';
+      atelierReflector.camera.layers.set(0);
+      atelierGarden.add(atelierReflector);
+      const reflectionTexture = atelierReflector.getRenderTarget().texture;
+      const reflectionMatrix = (atelierReflector.material as THREE.ShaderMaterial).uniforms.textureMatrix.value as THREE.Matrix4;
+      if (rippleSimulation) {
+        atelierWaterMaterial = createWaterMaterial({
+          reflectionTexture,
+          reflectionMatrix,
+          rippleTexture: rippleSimulation.texture,
+          rippleTexel: rippleSimulation.texel,
+          rippleStrength: 0.15,
+          flowMap: sharedWaterFlow,
+          color: '#12414a',
+          tint: '#ecfff8',
+          foamColor: '#ffe6c8',
+        });
+        ownedMaterials.push(atelierWaterMaterial);
+        waterMaterials.push(atelierWaterMaterial);
+      }
+    }
+    let atelierWaterSurface: THREE.Material;
+    if (atelierWaterMaterial) {
+      atelierWaterSurface = atelierWaterMaterial;
+    } else {
+      const fallbackWater = new THREE.MeshPhysicalMaterial({ color: '#0a1a22', roughness: 0.08, metalness: 0.4, clearcoat: 0.7, envMapIntensity: 1.1 });
+      ownedMaterials.push(fallbackWater);
+      atelierWaterSurface = fallbackWater;
+    }
+    const moatWater = createMesh(atelierGarden, new THREE.RingGeometry(daisRadius + 0.01, moatOuter - 0.02, 96, 1), atelierWaterSurface, [0, waterY, 0], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    moatWater.layers.set(1);
+    moatWater.name = 'atelier-koi-moat-water';
+    atelierGtaoHidden.push(moatWater);
+
+    koiSchools.atelier = createKoiSchool({
+      ring: { radius: 3.55, spread: 0.16, count: 8, baseY: -0.27, centerX: 0, centerZ: 0 },
+      scale: 1.35,
+    });
+    atelierGarden.add(koiSchools.atelier.group);
+
+    // Shape-grammar palace gate + cloister around the courtyard (cloned from the shared template)
+    const atelierPalace = palaceTemplate.group.clone(true);
+    atelierPalace.name = 'atelier-palace';
+    atelierGarden.add(atelierPalace);
+    addLanternLights(atelierGarden, palaceTemplate.lightPoints);
+    const atelierIvyAnchors: Parameters<typeof createHangingIvy>[0] = [...palaceTemplate.ivyAnchors];
+    const atelierBanners = createBanners(palaceTemplate.bannerAnchors);
+    if (atelierBanners) atelierGarden.add(atelierBanners);
+
+    // SDF guardian lions on plinths flanking the path to the gate
+    for (const side of [-1, 1]) {
+      addGuardianLion(atelierGarden, side * 4.25, -6.55, {
+        sunDirection: new THREE.Vector3(-0.42, 0.72, 0.55).normalize(),
+        sunColor: '#ffd7a4',
+        ambientColor: '#8b96c4',
+        rotationY: side * -0.16,
+        layerOne: true,
+        hidden: atelierGtaoHidden,
+      });
+    }
+
+    // Low distant cliffs with a central waterfall framed by the palace gate
+    const atelierCliffs = createCliffBackdrop({
+      z: -32,
+      scaleX: 1.15,
+      scaleY: 0.5,
+      falls: [
+        { x: -4.35, width: 1.8, topY: 8.6 },
+        { x: 4.35, width: 1.8, topY: 8.6 },
+        { x: -10.2, width: 2.4, topY: 8.0 },
+        { x: 10.6, width: 2.0, topY: 7.2 },
+      ],
+    });
+    addCliffScenery(atelierGarden, atelierCliffs, atelierIvyAnchors, atelierGtaoHidden, 46);
+
+    // Space-colonization blossom grove
+    const atelierGrove = createBlossomGrove([
+      { x: -2.6, z: -11.3, scale: 1.0, seed: 131 },
+      { x: 2.65, z: -11.5, scale: 1.02, seed: 143 },
+      { x: -3.1, z: -14.6, scale: 1.08, seed: 157 },
+      { x: 3.2, z: -14.9, scale: 1.06, seed: 163 },
+      { x: -8.8, z: -11.5, scale: 1.12, seed: 21 },
+      { x: 9.0, z: -11.8, scale: 1.14, seed: 35 },
+      { x: -6.4, z: -15.6, scale: 1.2, seed: 53 },
+      { x: 6.6, z: -16.0, scale: 1.2, seed: 67 },
+      { x: -10.4, z: -4.0, scale: 1.05, seed: 11 },
+      { x: 10.4, z: -4.2, scale: 1.02, seed: 23 },
+      { x: -10.8, z: 2.2, scale: 1.0, seed: 37 },
+      { x: 10.8, z: 2.6, scale: 1.0, seed: 41 },
+      { x: -9.2, z: 7.6, scale: 1.02, seed: 71 },
+      { x: 9.4, z: 7.4, scale: 1.0, seed: 83 },
+      { x: 0.5, z: 11.5, scale: 1.08, seed: 97 },
+    ]);
+    atelierGarden.add(atelierGrove.group);
+    atelierGrove.group.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) object.layers.set(1);
+    });
+
+    const atelierGrass = createGrassField([
+      { x0: -14, x1: -2.8, z0: -15.5, z1: -8.8, count: 110 },
+      { x0: 2.8, x1: 14, z0: -15.5, z1: -8.8, count: 110 },
+      { x0: -8, x1: 8, z0: -22, z1: -15.5, count: 90, y: -0.02 },
+      { x0: -16, x1: -9.4, z0: -8, z1: 9, count: 110 },
+      { x0: 9.4, x1: 16, z0: -8, z1: 9, count: 110 },
+      { x0: -11, x1: 11, z0: 9.5, z1: 14, count: 60 },
+    ]);
+    if (atelierGrass) {
+      atelierGrass.layers.set(1);
+      atelierGarden.add(atelierGrass);
+    }
+    addIvyMesh(atelierGarden, atelierIvyAnchors, true, 616);
+
+    // Golden-hour sky dome with volumetric clouds, drifting petals and lantern embers
+    const atelierSky = createSkyDome(ATELIER_SKY_SUN_DIRECTION, 0.44, SKY_PALETTES.ivory);
+    atelierSky.mesh.layers.set(1);
+    atelierGarden.add(atelierSky.mesh);
+    atelierGtaoHidden.push(atelierSky.mesh);
+    skyDomes.atelier = atelierSky;
+
+    if (petalTex) {
+      addParticle(
+        atelierGarden,
+        {
+          kind: 'petal',
+          count: 130,
+          texture: petalTex,
+          origin: [0, 0.2, -3.5],
+          area: [15, 9, 15],
+          size: 0.075,
+          opacity: 0.85,
+          color: '#ffe0e8',
+          seed: 17,
+        },
+        atelierGtaoHidden,
+      );
+    }
+    if (mistTex) {
+      addParticle(
+        atelierGarden,
+        {
+          kind: 'ember',
+          count: 40,
+          texture: mistTex,
+          origin: [-2.93, 3.3, -7.4],
+          area: [0.9, 2.6, 4.0],
+          size: 0.028,
+          opacity: 0.6,
+          color: '#ffc46b',
+          seed: 91,
+        },
+        atelierGtaoHidden,
+      );
+      addParticle(
+        atelierGarden,
+        {
+          kind: 'ember',
+          count: 40,
+          texture: mistTex,
+          origin: [2.93, 3.3, -7.4],
+          area: [0.9, 2.6, 4.0],
+          size: 0.028,
+          opacity: 0.6,
+          color: '#ffc46b',
+          seed: 95,
+        },
+        atelierGtaoHidden,
+      );
+    }
+  }
+
+  // Studio guests watching the fitting from the courtyard edge (world dressing: people)
+  const atelierSpectators: CharacterInstance[] = [];
+  {
+    const guests: Array<{ x: number; z: number; garment: GarmentDesign['garment']; color: string; fabric: GarmentDesign['fabric']; clip: AnimationClipId; accessory: CharacterAppearance['accessory']; expression: ExpressionId }> = [
+      { x: -4.7, z: 2.3, garment: 'blazer', color: '#6d7b8f', fabric: 'wool', clip: 'idle', accessory: 'handbag', expression: 'smile' },
+      { x: 4.6, z: 1.6, garment: 'coat', color: '#b88a6f', fabric: 'linen', clip: 'shop', accessory: 'tote', expression: 'confident' },
+      { x: 4.9, z: -2.4, garment: 'dress', color: '#9d7f97', fabric: 'silk', clip: 'holdBags', accessory: 'necklace', expression: 'smile' },
+    ];
+    guests.forEach((guest, index) => {
+      const appearance = seededAppearance(910 + index * 71);
+      appearance.accessory = guest.accessory;
+      const design = normalizeDesign({ garment: guest.garment, fabric: guest.fabric, color: guest.color, pattern: 'solid', patternColor: '#efe3d1' });
+      const person = createCharacter(appearance, { outfit: design, clip: guest.clip, lod: 'low', expression: guest.expression });
+      person.root.position.set(guest.x, 0, guest.z);
+      person.root.rotation.y = Math.atan2(-guest.x, -guest.z);
+      atelierGarden.add(person.root);
+      atelierSpectators.push(person);
+    });
+  }
+
+  // Background presets recolour the palace garden sky, fog and bounce light in the open-air atelier
+  const ATELIER_SKY_PRESETS: Record<BackgroundPreset, {
+    palette: SkyPalette;
+    cloudCover: number;
+    background: string;
+    fog: string;
+    fogDensity: number;
+    hemiGround: string;
+    hemiColor?: string;
+    hemiScale: number;
+    keyScale: number;
+    exposureScale: number;
+    envScale: number;
+  }> = {
+    ivory: {
+      palette: SKY_PALETTES.ivory,
+      cloudCover: 0.44,
+      background: '#dfe7ef',
+      fog: '#e3e6e2',
+      fogDensity: 0.0032,
+      hemiGround: '#6f6a61',
+      hemiScale: 0.85,
+      keyScale: 0.62,
+      exposureScale: 0.78,
+      envScale: 1,
+    },
+    rose: {
+      palette: SKY_PALETTES.rose,
+      cloudCover: 0.4,
+      background: '#e6a98f',
+      fog: '#e7a58e',
+      fogDensity: 0.0055,
+      hemiGround: '#4f3a3d',
+      hemiScale: 0.78,
+      keyScale: 0.6,
+      exposureScale: 0.76,
+      envScale: 0.75,
+    },
+    midnight: {
+      palette: SKY_PALETTES.midnight,
+      cloudCover: 0.34,
+      background: '#0a1020',
+      fog: '#0c1324',
+      fogDensity: 0.008,
+      hemiGround: '#1a1a24',
+      hemiColor: '#93a7dc',
+      hemiScale: 0.55,
+      keyScale: 0.34,
+      exposureScale: 0.82,
+      envScale: 0.35,
+    },
+    garden: {
+      palette: SKY_PALETTES.garden,
+      cloudCover: 0.45,
+      background: '#bcd6e8',
+      fog: '#c6d6d0',
+      fogDensity: 0.0032,
+      hemiGround: '#4c5a3e',
+      hemiScale: 0.88,
+      keyScale: 0.64,
+      exposureScale: 0.78,
+      envScale: 1,
+    },
+  };
+
+  function syncAtelierSetVisibility(): void {
+    const natural = !atelierPhotoMode;
+    atelierGarden.visible = natural;
+    if (atelierStudio.backdrop) atelierStudio.backdrop.visible = !natural;
+    if (atelierStudio.floor) atelierStudio.floor.visible = !natural;
+    if (atelierStudio.disc) atelierStudio.disc.visible = !natural;
+    if (atelierStudio.ring) atelierStudio.ring.visible = !natural;
+    const sky = skyDomes.atelier;
+    if (sky) sky.mesh.visible = natural;
   }
 
   // ------------------------------- Boutique -------------------------------
   const boutiqueDisplay = new THREE.Group();
   boutiqueGroup.add(boutiqueDisplay);
   const boutiqueSlots = [{ x: -4.15, z: -0.9 }, { x: -1.38, z: -0.9 }, { x: 1.38, z: -0.9 }, { x: 4.15, z: -0.9 }];
+  const boutiqueRackAnchors = [
+    { x: -5.1, z: -2.7, yaw: Math.PI / 2 },
+    { x: -5.1, z: -0.2, yaw: Math.PI / 2 },
+    { x: 5.1, z: -2.7, yaw: -Math.PI / 2 },
+    { x: 5.1, z: -0.2, yaw: -Math.PI / 2 },
+  ];
   const boutiqueShoppers: CharacterInstance[] = [];
   let boutiqueModels: Array<{ character: CharacterInstance; slot: number }> = [];
   let boutiqueRacks: Array<{ group: THREE.Group; built: BuiltGarment }> = [];
   let boutiqueSignature = '';
   let boutiqueState: GameState | null = null;
+  let boutiqueSky: ReturnType<typeof createSkyDome> | null = null;
   {
-    const floorMap = sceneTexture(floorTexture('#e9e2d7', '#dfd6c9', 64, 512));
-    floorMap.repeat.set(6, 5.5);
-    createMesh(boutiqueGroup, new THREE.PlaneGeometry(12.6, 11.6), envMaterial('#ffffff', 0.7, 0.02, { map: floorMap }), [0, 0, 0.2], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
-    const wallMat = envMaterial('#eee9e0', 0.88);
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(12.6, 4.5, 0.2), wallMat, [0, 2.25, -5.2], [0, 0, 0], [1, 1, 1], false, true);
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(0.2, 4.5, 11.6), envMaterial('#e1d8cc', 0.86), [-6.25, 2.25, 0.2], [0, 0, 0], [1, 1, 1], false, true);
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(0.2, 4.5, 11.6), envMaterial('#e1d8cc', 0.86), [6.25, 2.25, 0.2], [0, 0, 0], [1, 1, 1], false, true);
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(12.6, 0.28, 0.32), envMaterial('#a98765', 0.56), [0, 0.14, -5.03], [0, 0, 0], [1, 1, 1], false, true);
-    for (let x = -5.2; x <= 5.2; x += 1.3) {
-      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.055, 3.2, 0.04), envMaterial('#c8b598', 0.68), [x, 2.1, -5.07], [0, 0, 0], [1, 1, 1], false, true);
+    // Palace terrace floor: polished photoscanned marble with planar reflections and clearcoat flakes
+    const floorW = 12.6;
+    const floorD = 12.7;
+    const floorCenterZ = 1.65;
+    const floorMap = tileOwned(sharedMarble?.map, 2.2, 2.2);
+    const floorNormal = tileOwned(sharedMarble?.normalMap, 2.2, 2.2);
+    const floorRough = tileOwned(sharedMarble?.roughnessMap, 2.2, 2.2);
+    const boutiqueFloorMat = new THREE.MeshPhysicalMaterial({
+      color: '#e2d7c6',
+      ...(floorMap ? { map: floorMap } : {}),
+      ...(floorNormal ? { normalMap: floorNormal } : {}),
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      ...(floorRough ? { roughnessMap: floorRough } : {}),
+      roughness: 0.26,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 0.2,
+    });
+    boutiqueFloorMat.name = 'boutique-photoscanned-marble';
+    ownedMaterials.push(boutiqueFloorMat);
+    addClearcoatFlakes(boutiqueFloorMat, { scale: 46, strength: 0.16, sparkle: 0.45, tint: '#ffe8c4', lightDirection: [-0.3, 0.82, 0.48] });
+    if (webglRenderer) {
+      boutiqueReflector = new Reflector(new THREE.PlaneGeometry(floorW, floorD), {
+        clipBias: 0.003,
+        textureWidth: 768,
+        textureHeight: 768,
+        color: 0xffffff,
+        multisample: 0,
+      });
+      boutiqueReflector.rotation.x = -Math.PI / 2;
+      boutiqueReflector.position.set(0, -0.045, floorCenterZ);
+      boutiqueReflector.renderOrder = -100;
+      boutiqueReflector.name = 'boutique-planar-reflector';
+      boutiqueReflector.camera.layers.set(0);
+      boutiqueGroup.add(boutiqueReflector);
+      const reflectionTexture = boutiqueReflector.getRenderTarget().texture;
+      const reflectionMatrix = (boutiqueReflector.material as THREE.ShaderMaterial).uniforms.textureMatrix.value as THREE.Matrix4;
+      addPlanarReflection(boutiqueFloorMat, {
+        texture: reflectionTexture,
+        matrix: reflectionMatrix,
+        strength: 0.4,
+        tint: '#f2e3d0',
+      });
+      if (rippleSimulation) {
+        boutiqueWaterMaterial = createWaterMaterial({
+          reflectionTexture,
+          reflectionMatrix,
+          rippleTexture: rippleSimulation.texture,
+          rippleTexel: rippleSimulation.texel,
+          rippleStrength: 0.18,
+          flowMap: sharedWaterFlow,
+          color: '#0f3d48',
+          tint: '#f2fff9',
+          foamColor: '#ffe6c8',
+        });
+        ownedMaterials.push(boutiqueWaterMaterial);
+        waterMaterials.push(boutiqueWaterMaterial);
+      }
     }
+    const boutiqueFloor = createMesh(boutiqueGroup, new THREE.PlaneGeometry(floorW, floorD), boutiqueFloorMat, [0, 0, floorCenterZ], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
+    boutiqueFloor.layers.set(1);
+    boutiqueFloor.name = 'boutique-marble-floor';
+    // Gold border inlays framing the terrace
+    for (const side of [-1, 1]) {
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.035, 0.012, floorD - 0.3), inlayGold, [side * (floorW / 2 - 0.18), 0.012, floorCenterZ], [0, 0, 0], [1, 1, 1], false, false);
+    }
+    for (const z of [-4.45, 7.78]) {
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(floorW - 0.36, 0.012, 0.035), inlayGold, [0, 0.012, z], [0, 0, 0], [1, 1, 1], false, false);
+    }
+
+    // Garden ground around the terrace (moss valley floor) and paving strips beside the koi pond
+    addGroundRect(boutiqueGroup, -42, -floorW / 2, -42, 42, mossPavingMat, -0.035, 3.4);
+    addGroundRect(boutiqueGroup, floorW / 2, 42, -42, 42, mossPavingMat, -0.035, 3.4);
+    addGroundRect(boutiqueGroup, -floorW / 2, floorW / 2, -42, -8.38, mossPavingMat, -0.035, 3.4);
+    addGroundRect(boutiqueGroup, -floorW / 2, floorW / 2, 8.0, 42, mossPavingMat, -0.035, 3.4);
+    for (const side of [-1, 1]) {
+      addGroundRect(boutiqueGroup, side * 4.92, side * (floorW / 2), -8.38, -4.7, granitePavingMat, -0.004, 2.2);
+    }
+
+    // Flush koi pond between the terrace and the palace gate: pebble floor with caustics, marble coping
+    const pondZ0 = -8.3;
+    const pondZ1 = -4.72;
+    const pondW = 9.6;
+    const pondDepth = pondZ1 - pondZ0;
+    const pondCenterZ = (pondZ0 + pondZ1) / 2;
+    const pondY = -0.015;
+    const pondFloorGeo = scaleGeometryUv(new THREE.PlaneGeometry(pondW, pondDepth), pondW / 0.78, pondDepth / 0.78);
+    const pondFloor = createMesh(boutiqueGroup, pondFloorGeo, koiPoolFloorMat, [0, -0.36, pondCenterZ], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
+    pondFloor.name = 'boutique-koi-pond-floor';
+    for (const side of [-1, 1]) {
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.1, 0.4, pondDepth + 0.16), palaceDarkMat, [side * (pondW / 2 + 0.05), -0.18, pondCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+    }
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(pondW + 0.2, 0.4, 0.1), palaceDarkMat, [0, -0.18, pondZ0 - 0.05], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(pondW + 0.2, 0.4, 0.1), palaceDarkMat, [0, -0.18, pondZ1 + 0.05], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(pondW + 0.3, 0.075, 0.22), palaceStoneMat, [0, 0.03, pondZ1 + 0.12], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(pondW + 0.3, 0.025, 0.05), inlayGold, [0, 0.075, pondZ1 + 0.12], [0, 0, 0], [1, 1, 1], false, false);
+    let boutiqueWaterSurface: THREE.Material;
+    if (boutiqueWaterMaterial) {
+      boutiqueWaterSurface = boutiqueWaterMaterial;
+    } else {
+      const fallbackWater = new THREE.MeshPhysicalMaterial({ color: '#0a1a22', roughness: 0.08, metalness: 0.4, clearcoat: 0.7, envMapIntensity: 1.1 });
+      ownedMaterials.push(fallbackWater);
+      boutiqueWaterSurface = fallbackWater;
+    }
+    const pondWater = createMesh(boutiqueGroup, new THREE.PlaneGeometry(pondW - 0.06, pondDepth - 0.06), boutiqueWaterSurface, [0, pondY, pondCenterZ], [-Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    pondWater.layers.set(1);
+    pondWater.name = 'boutique-koi-pond-water';
+    boutiqueGtaoHidden.push(pondWater);
+
+    koiSchools.boutique = createKoiSchool({
+      channels: [-3.1, -1.05, 1.05, 3.1],
+      perChannel: 2,
+      centerZ: pondCenterZ,
+      rangeZ: 1.12,
+      baseY: -0.24,
+      scale: 1.35,
+    });
+    boutiqueGroup.add(koiSchools.boutique.group);
+
+    // Turned marble balustrade between the shop terrace and the koi pond
+    const balustrade = createBalustrade({
+      width: 11.6,
+      z: -4.6,
+      height: 0.96,
+      opening: 2.5,
+      material: palaceStoneMat,
+      gold: inlayGold,
+    });
+    boutiqueGroup.add(balustrade);
+
+    // Shape-grammar palace gate + cloister behind the pond; boutique name plaque in the tower
+    const boutiquePalace = palaceTemplate.group.clone(true);
+    boutiquePalace.name = 'boutique-palace';
+    boutiqueGroup.add(boutiquePalace);
+    addLanternLights(boutiqueGroup, palaceTemplate.lightPoints);
+    const boutiqueIvyAnchors: Parameters<typeof createHangingIvy>[0] = [...palaceTemplate.ivyAnchors];
+    const boutiqueBanners = createBanners(palaceTemplate.bannerAnchors);
+    if (boutiqueBanners) boutiqueGroup.add(boutiqueBanners);
+
     const boutiqueSign = sceneTexture(signTexture('PRAHA', 'A T E L I E R', '#f4efe5', '#363a32', '#a68d6a'));
-    const signMaterial = new THREE.MeshStandardMaterial({ map: boutiqueSign, roughness: 0.72, metalness: 0.02 });
-    ownedMaterials.push(signMaterial);
-    createMesh(boutiqueGroup, new THREE.PlaneGeometry(3.8, 1.19), signMaterial, [0, 3.04, -4.97], [0, 0, 0], [1, 1, 1], false, false);
-    // Counter
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(2.7, 1.08, 0.95), envMaterial('#aa8967', 0.58), [4.25, 0.54, 2.85], [0, -0.12, 0], [1, 1, 1], true, true);
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(2.86, 0.11, 1.08), envMaterial('#efe8dc', 0.44), [4.25, 1.13, 2.85], [0, -0.12, 0], [1, 1, 1], true, true);
+    const boutiqueSignMat = new THREE.MeshStandardMaterial({
+      map: boutiqueSign,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: boutiqueSign,
+      emissiveIntensity: 0.5,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    ownedMaterials.push(boutiqueSignMat);
+    createMesh(boutiqueGroup, new THREE.PlaneGeometry(5.0, 1.57), boutiqueSignMat, [0, 6.35, -8.18], [0, 0, 0], [1, 1, 1], false, false);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(5.18, 0.07, 0.1), inlayGold, [0, 7.17, -8.2], [0, 0, 0], [1, 1, 1], false, false);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(5.18, 0.07, 0.1), inlayGold, [0, 5.53, -8.2], [0, 0, 0], [1, 1, 1], false, false);
+    for (const side of [-1, 1]) {
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.07, 1.72, 0.1), inlayGold, [side * 2.54, 6.35, -8.2], [0, 0, 0], [1, 1, 1], false, false);
+    }
+
+    // SDF guardian lions on marble plinths flanking the terrace
+    for (const side of [-1, 1]) {
+      addGuardianLion(boutiqueGroup, side * 4.3, -4.05, {
+        sunDirection: new THREE.Vector3(-0.42, 0.72, 0.55).normalize(),
+        sunColor: '#ffcf9a',
+        ambientColor: '#8b96c4',
+        rotationY: side * -0.16,
+        layerOne: true,
+        hidden: boutiqueGtaoHidden,
+      });
+    }
+
+    // Distant cliffs, blossom grove, grass, ivy, waterfalls and mist
+    const boutiqueCliffs = createCliffBackdrop({ z: -32, scaleX: 1.1, scaleY: 0.5 });
+    addCliffScenery(boutiqueGroup, boutiqueCliffs, boutiqueIvyAnchors, boutiqueGtaoHidden, 46);
+
+    const boutiqueGrove = createBlossomGrove([
+      { x: -8.6, z: -10.6, scale: 1.12, seed: 13 },
+      { x: 8.8, z: -10.9, scale: 1.14, seed: 27 },
+      { x: -6.9, z: -14.6, scale: 1.2, seed: 39 },
+      { x: 7.1, z: -15.0, scale: 1.22, seed: 51 },
+      { x: -10.5, z: -4.6, scale: 1.05, seed: 63 },
+      { x: 10.6, z: -4.4, scale: 1.05, seed: 75 },
+      { x: -10.9, z: 2.4, scale: 1.0, seed: 87 },
+      { x: 11.0, z: 2.6, scale: 1.0, seed: 99 },
+      { x: -9.6, z: 8.2, scale: 1.05, seed: 111 },
+      { x: 9.8, z: 8.0, scale: 1.02, seed: 123 },
+    ]);
+    boutiqueGroup.add(boutiqueGrove.group);
+    boutiqueGrove.group.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) object.layers.set(1);
+    });
+
+    const boutiqueGrass = createGrassField([
+      { x0: -16, x1: -6.6, z0: -14, z1: 8, count: 140 },
+      { x0: 6.6, x1: 16, z0: -14, z1: 8, count: 140 },
+      { x0: -7, x1: 7, z0: -17, z1: -9.2, count: 70, y: -0.02 },
+      { x0: -9.5, x1: 9.5, z0: 8.3, z1: 13, count: 50 },
+    ]);
+    if (boutiqueGrass) {
+      boutiqueGrass.layers.set(1);
+      boutiqueGroup.add(boutiqueGrass);
+    }
+    addIvyMesh(boutiqueGroup, boutiqueIvyAnchors, true, 727);
+
+    // Two spouts pour from the palace gate piers into the koi pond (flow-mapped waterfall sheets + spray)
+    for (const side of [-1, 1]) {
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.82, 0.13, 0.38), palaceDarkMat, [side * 1.78, 2.12, -8.38], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.76, 0.045, 0.05), inlayGold, [side * 1.78, 2.05, -8.2], [0, 0, 0], [1, 1, 1], false, false);
+      const fall = createMesh(boutiqueGroup, new THREE.PlaneGeometry(0.72, 2.12, 1, 7), rillWaterfallMat, [side * 1.78, 1.06, -8.14], [0, 0, 0], [1, 1, 1], false, false);
+      fall.layers.set(1);
+      fall.renderOrder = 4;
+      fall.name = 'boutique-rill-waterfall';
+      boutiqueGtaoHidden.push(fall);
+    }
+
+    const boutiqueSkyDome = createSkyDome(BOUTIQUE_SKY_SUN_DIRECTION, 0.42, SKY_PALETTES.golden);
+    boutiqueSkyDome.mesh.layers.set(1);
+    boutiqueGroup.add(boutiqueSkyDome.mesh);
+    boutiqueGtaoHidden.push(boutiqueSkyDome.mesh);
+    boutiqueSky = boutiqueSkyDome;
+    skyDomes.boutique = boutiqueSkyDome;
+
+    if (petalTex) {
+      addParticle(
+        boutiqueGroup,
+        {
+          kind: 'petal',
+          count: 150,
+          texture: petalTex,
+          origin: [0, 0.2, -3.0],
+          area: [17, 9.5, 16],
+          size: 0.075,
+          opacity: 0.85,
+          color: '#ffe0e8',
+          seed: 7,
+        },
+        boutiqueGtaoHidden,
+      );
+    }
+    if (mistTex) {
+      for (const side of [-1, 1]) {
+        addParticle(
+          boutiqueGroup,
+          {
+            kind: 'mist',
+            count: 34,
+            texture: mistTex,
+            origin: [side * 1.78, 0.16, -8.0],
+            area: [0.62, 0.42, 0.5],
+            size: 0.21,
+            opacity: 0.3,
+            color: '#ffe9d4',
+            seed: 31 + side,
+            speed: 0.6,
+          },
+          boutiqueGtaoHidden,
+        );
+        addParticle(
+          boutiqueGroup,
+          {
+            kind: 'ember',
+            count: 36,
+            texture: mistTex,
+            origin: [side * 2.93, 3.3, -7.4],
+            area: [0.9, 2.6, 4.0],
+            size: 0.028,
+            opacity: 0.6,
+            color: '#ffc46b',
+            seed: 191 + side,
+          },
+          boutiqueGtaoHidden,
+        );
+      }
+    }
+
+    // Display plinths (mannequins) and side clothing racks
+    for (const slot of boutiqueSlots) {
+      createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.42, 0.47, 0.26, 36), palaceStoneMat, [slot.x, 0.13, slot.z], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(boutiqueGroup, new THREE.TorusGeometry(0.455, 0.009, 10, 48), inlayGold, [slot.x, 0.255, slot.z], [Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    }
+    for (const anchor of boutiqueRackAnchors) {
+      const rack = new THREE.Group();
+      rack.position.set(anchor.x, 0, anchor.z);
+      rack.rotation.y = anchor.yaw;
+      rack.name = 'boutique-clothing-rack';
+      createMesh(rack, new THREE.BoxGeometry(2.2, 0.1, 0.62), getWoodMaterial(), [0, 0.06, 0], [0, 0, 0], [1, 1, 1], true, true);
+      for (const side of [-1, 1]) {
+        createMesh(rack, new THREE.CylinderGeometry(0.03, 0.03, 2.0, 12), inlayGold, [side * 0.98, 1.0, 0], [0, 0, 0], [1, 1, 1], false, true);
+      }
+      createMesh(rack, new THREE.CylinderGeometry(0.032, 0.032, 2.04, 12), inlayGold, [0, 1.98, 0], [0, 0, Math.PI / 2], [1, 1, 1], false, true);
+      boutiqueGroup.add(rack);
+    }
+
+    // Marble counter with warm wood top and gold trim
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(2.7, 1.08, 0.95), palaceStoneMat, [4.25, 0.54, 2.85], [0, -0.12, 0], [1, 1, 1], true, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(2.86, 0.11, 1.08), getWoodMaterial(), [4.25, 1.13, 2.85], [0, -0.12, 0], [1, 1, 1], true, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(2.86, 0.025, 0.05), inlayGold, [4.25, 1.08, 3.37], [0, -0.12, 0], [1, 1, 1], false, false);
     createMesh(boutiqueGroup, new THREE.BoxGeometry(0.42, 0.32, 0.3), envMaterial('#2f342f', 0.44), [4.55, 1.36, 2.78], [0, -0.12, 0], [1, 1, 1], true, true);
-    // Display table and folded stacks
-    createMesh(boutiqueGroup, new THREE.BoxGeometry(1.85, 0.75, 1.05), envMaterial('#c1a582', 0.62), [0, 0.375, 2.85], [0, 0, 0], [1, 1, 1], true, true);
+    // Marble display table with wood top and folded fabric stacks
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(1.85, 0.75, 1.05), palaceStoneMat, [0, 0.375, 2.85], [0, 0, 0], [1, 1, 1], true, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(1.97, 0.055, 1.17), getWoodMaterial(), [0, 0.775, 2.85], [0, 0, 0], [1, 1, 1], true, true);
+    createMesh(boutiqueGroup, new THREE.BoxGeometry(1.87, 0.03, 0.04), inlayGold, [0, 0.79, 2.28], [0, 0, 0], [1, 1, 1], false, false);
     const stacks = ['#a7bcb1', '#c98d79', '#6f8a9d', '#d9bf95'];
     stacks.forEach((color, index) => {
-      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.36, 0.09, 0.46), envMaterial(color, 0.84), [-0.62 + index * 0.41, 0.8, 2.82], [0, 0.12 * (index - 1.5), 0], [1, 1, 1], true, true);
-      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.34, 0.07, 0.44), envMaterial(color, 0.84), [-0.62 + index * 0.41, 0.88, 2.82], [0, -0.09 * (index - 1.5), 0], [1, 1, 1], true, true);
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.36, 0.09, 0.46), envMaterial(color, 0.84), [-0.62 + index * 0.41, 0.85, 2.82], [0, 0.12 * (index - 1.5), 0], [1, 1, 1], true, true);
+      createMesh(boutiqueGroup, new THREE.BoxGeometry(0.34, 0.07, 0.44), envMaterial(color, 0.84), [-0.62 + index * 0.41, 0.93, 2.82], [0, -0.09 * (index - 1.5), 0], [1, 1, 1], true, true);
     });
-    for (const [index, color] of ['#c7a79f', '#9fafa1', '#b9a6c0'].entries()) {
-      createMesh(boutiqueGroup, new THREE.BoxGeometry(1.2, 2.6, 0.09), envMaterial(color, 0.9), [-4.7 + index * 1.34, 1.36, -4.65], [0, 0, 0], [1, 1, 1], true, true);
-      createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.03, 0.03, 1.5, 12), envMaterial('#c4a56c', 0.35, 0.7), [-4.7 + index * 1.34, 2.72, -4.65], [0, 0, Math.PI / 2], [1, 1, 1], false, false);
-    }
+    // Marble planters with alpha-masked foliage
     for (const [px, pz] of [[5.35, -3.7], [-5.35, 3.7]] as Array<[number, number]>) {
-      createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.3, 0.23, 0.58, 22), envMaterial('#b78f72', 0.72), [px, 0.29, pz], [0, 0, 0], [1, 1, 1], true, true);
-      for (let index = 0; index < 8; index++) {
-        const angle = index * 2.35;
-        createMesh(boutiqueGroup, new THREE.SphereGeometry(0.21, 14, 9), envMaterial(index % 2 ? '#66805f' : '#7b936d', 0.82), [px + Math.cos(angle) * 0.23, 0.88 + (index % 3) * 0.17, pz + Math.sin(angle) * 0.23], [0, angle, Math.sin(angle) * 0.6], [0.62, 1.5, 0.5], true, true);
-      }
-    }
-    for (const slot of boutiqueSlots) {
-      createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.42, 0.47, 0.26, 36), envMaterial('#ece2d4', 0.5), [slot.x, 0.13, slot.z], [0, 0, 0], [1, 1, 1], true, true);
-      createMesh(boutiqueGroup, new THREE.TorusGeometry(0.455, 0.009, 10, 48), envMaterial('#c7a56d', 0.32, 0.72), [slot.x, 0.255, slot.z], [Math.PI / 2, 0, 0], [1, 1, 1], false, false);
-      const rackX = slot.x;
-      const rackZ = -3.55;
-      createMesh(boutiqueGroup, new THREE.BoxGeometry(2.2, 0.1, 0.62), envMaterial('#b3926c', 0.62), [rackX, 0.06, rackZ], [0, 0, 0], [1, 1, 1], true, true);
-      for (const side of [-1, 1]) {
-        createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.03, 0.03, 2.0, 12), envMaterial('#c4a56c', 0.35, 0.7), [rackX + side * 0.98, 1.0, rackZ], [0, 0, 0], [1, 1, 1], false, true);
-      }
-      createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.032, 0.032, 2.04, 12), envMaterial('#c4a56c', 0.35, 0.7), [rackX, 1.98, rackZ], [0, 0, Math.PI / 2], [1, 1, 1], false, true);
+      createMesh(boutiqueGroup, new THREE.CylinderGeometry(0.3, 0.23, 0.58, 22), palaceDarkMat, [px, 0.29, pz], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(boutiqueGroup, new THREE.TorusGeometry(0.285, 0.022, 8, 18), inlayGold, [px, 0.585, pz], [Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+      const foliage = createFoliage(241 + Math.round(px * 13), 1.2, 0.52);
+      foliage.position.set(px, 0.6, pz);
+      csmify(foliage);
+      boutiqueGroup.add(foliage);
     }
   }
 
@@ -917,8 +1836,10 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         const lookAppearance = defaultAppearance(slotIndex % 2 === 0 ? 'female' : 'male');
         const built = buildGarment(product.design, lookAppearance);
         const group = buildStaticGarmentGroup(built);
+        const rack = boutiqueRackAnchors[slotIndex] ?? boutiqueRackAnchors[0]!;
         group.scale.setScalar(0.48);
-        group.position.set(slot.x + (slotIndex % 2 === 0 ? -0.35 : 0.35), 1.28, -3.5);
+        group.position.set(rack.x, 1.26, rack.z);
+        group.rotation.y = rack.yaw;
         boutiqueGroup.add(group);
         csmify(group);
         boutiqueRacks.push({ group, built });
@@ -945,17 +1866,6 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   const runwayLookTarget = new THREE.Vector3(0, 1.2, 0.2);
   const activeModelPosition = new THREE.Vector3(0, 1.2, 0);
   let activeShot = 'backstage';
-  let rippleSimulation: RippleSimulation | null = null;
-  let waterMaterial: THREE.ShaderMaterial | null = null;
-  let runwayReflector: Reflector | null = null;
-  let runwayPostFX: RunwayPostFX | null = null;
-  const waterMeshes: THREE.Mesh[] = [];
-  const smokeVolumes: Array<{ mesh: THREE.Mesh; material: THREE.ShaderMaterial; inverse: THREE.Matrix4 }> = [];
-  const runwayGodAnchors: Array<{ position: THREE.Vector3; intensity: number }> = [
-    { position: new THREE.Vector3(0, 6.5, -8.2), intensity: 0.95 },
-    { position: new THREE.Vector3(-2.4, 6.9, -1.2), intensity: 0.16 },
-    { position: new THREE.Vector3(2.4, 6.9, 0.4), intensity: 0.16 },
-  ];
 
   {
     // ---- Photoscanned stage materials (Poly Haven CC0 maps) ----
@@ -969,42 +1879,46 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       return copy;
     };
 
-    // Hall: dark photoscanned granite tile floor and steel-clad walls
+    // Courtyard paving: photoscanned granite slabs over a mossy garden valley floor
     const hallFloorMap = tiled(granite?.map ?? null, 9, 10);
     const hallFloorNormal = tiled(granite?.normalMap ?? null, 9, 10);
     const hallFloorRough = tiled(granite?.roughnessMap ?? null, 9, 10);
     const hallFloorMat = new THREE.MeshStandardMaterial({
-      color: '#3a3b46',
+      color: '#8c8278',
       ...(hallFloorMap ? { map: hallFloorMap } : {}),
       ...(hallFloorNormal ? { normalMap: hallFloorNormal } : {}),
       normalScale: new THREE.Vector2(0.7, 0.7),
       ...(hallFloorRough ? { roughnessMap: hallFloorRough } : {}),
-      roughness: 0.52,
-      metalness: 0.16,
-      envMapIntensity: 0.55,
+      roughness: 0.6,
+      metalness: 0.1,
+      envMapIntensity: 0.42,
     });
     ownedMaterials.push(hallFloorMat);
     const hallFloor = createMesh(runwayGroup, new THREE.PlaneGeometry(18, 20), hallFloorMat, [0, 0.002, -2.2], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
-    hallFloor.name = 'hall-photoscanned-granite';
-    const wallMetalMap = tiled(metal?.map ?? null, 6, 3);
-    const wallMetalNormal = tiled(metal?.normalMap ?? null, 6, 3);
-    const wallMetalRough = tiled(metal?.roughnessMap ?? null, 6, 3);
-    const wallMetalMat = new THREE.MeshStandardMaterial({
-      color: '#4d4a4c',
-      ...(wallMetalMap ? { map: wallMetalMap } : {}),
-      ...(wallMetalNormal ? { normalMap: wallMetalNormal } : {}),
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      ...(wallMetalRough ? { roughnessMap: wallMetalRough } : {}),
-      roughness: 0.62,
-      metalness: 0.72,
-      envMapIntensity: 0.5,
+    hallFloor.name = 'courtyard-photoscanned-paving';
+    const mossGround = getMossGroundTextureSet();
+    const mossMap = tiled(mossGround.map ?? null, 26, 26);
+    const mossNormal = tiled(mossGround.normalMap ?? null, 26, 26);
+    const mossMaterial = new THREE.MeshStandardMaterial({
+      color: '#8e9a78',
+      ...(mossMap ? { map: mossMap } : {}),
+      ...(mossNormal ? { normalMap: mossNormal } : {}),
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.95,
+      metalness: 0.02,
+      envMapIntensity: 0.32,
     });
-    ownedMaterials.push(wallMetalMat);
-    const backHall = createMesh(runwayGroup, new THREE.BoxGeometry(15, 8, 0.3), wallMetalMat, [0, 4, -11.95], [0, 0, 0], [1, 1, 1], false, true);
-    backHall.name = 'runway-back-wall';
+    ownedMaterials.push(mossMaterial);
+    const mossFloor = createMesh(runwayGroup, new THREE.PlaneGeometry(84, 84), mossMaterial, [0, -0.035, -6], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
+    mossFloor.name = 'garden-valley-floor';
+    // Low garden walls / ha-ha around the courtyard terrace edge
+    const terraceEdgeMat = new THREE.MeshStandardMaterial({ color: '#6f675f', roughness: 0.82, metalness: 0.04, envMapIntensity: 0.4 });
+    ownedMaterials.push(terraceEdgeMat);
     for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.3, 8, 19), wallMetalMat, [side * 7.1, 4, -2.1], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.34, 0.42, 16.2), terraceEdgeMat, [side * 13.2, 0.16, -4.4], [0, 0, 0], [1, 1, 1], false, true);
     }
+    createMesh(runwayGroup, new THREE.BoxGeometry(26.4, 0.42, 0.34), terraceEdgeMat, [0, 0.16, 3.85 + 4.38], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(26.4, 0.42, 0.34), terraceEdgeMat, [0, 0.16, -13.55], [0, 0, 0], [1, 1, 1], false, true);
 
     // Runway deck: polished photoscanned marble with resin clearcoat, mica flake sparkle and
     // real-time planar reflections of the models, audience and LED wall.
@@ -1013,7 +1927,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     const deckFloorNormal = tiled(marble?.normalMap ?? null, 0.72, 2.3);
     const deckFloorRough = tiled(marble?.roughnessMap ?? null, 0.72, 2.3);
     const runwayFloorMat = new THREE.MeshPhysicalMaterial({
-      color: '#62667c',
+      color: '#4b4f63',
       ...(deckFloorMap ? { map: deckFloorMap } : {}),
       ...(deckFloorNormal ? { normalMap: deckFloorNormal } : {}),
       normalScale: new THREE.Vector2(0.28, 0.28),
@@ -1022,7 +1936,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       metalness: 0.06,
       clearcoat: 1.0,
       clearcoatRoughness: 0.045,
-      envMapIntensity: 0.2,
+      envMapIntensity: 0.18,
     });
     runwayFloorMat.name = 'runway-photoscanned-marble';
     ownedMaterials.push(runwayFloorMat);
@@ -1054,9 +1968,6 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     camera.layers.enable(1);
 
     // Gold and onyx inlays framing the deck
-    const inlayGold = new THREE.MeshStandardMaterial({ color: '#c9a25c', roughness: 0.24, metalness: 0.96, envMapIntensity: 0.9 });
-    const inlayDark = new THREE.MeshStandardMaterial({ color: '#23252d', roughness: 0.3, metalness: 0.7, envMapIntensity: 0.7 });
-    ownedMaterials.push(inlayGold, inlayDark);
     for (const side of [-1, 1]) {
       createMesh(runwayGroup, new THREE.BoxGeometry(0.032, 0.012, 13.62), inlayGold, [side * 1.19, RUNWAY_TOP + 0.019, -4.3], [0, 0, 0], [1, 1, 1], false, false);
       createMesh(runwayGroup, new THREE.BoxGeometry(0.016, 0.012, 13.62), inlayDark, [side * 0.62, RUNWAY_TOP + 0.019, -4.3], [0, 0, 0], [1, 1, 1], false, false);
@@ -1068,10 +1979,9 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     // Front apron for the photographer pit (kept low and clear of the camera corridor)
     createMesh(runwayGroup, new THREE.BoxGeometry(6.5, 0.05, 1.3), envMaterial('#1c2029', 0.72, 0.12), [0, 0.03, 2.8], [0, 0, 0], [1, 1, 1], false, true);
 
-    // Mirror pools flanking the deck: dynamic planar reflection + CPU ripple simulation
+    // Mirror pools flanking the deck: dynamic planar reflection + refraction + ripple simulation
     const rillCenterZ = -2.875;
     const rillLength = 10.85;
-    rippleSimulation = webglRenderer ? new RippleSimulation(64, 320) : null;
     if (webglRenderer) {
       runwayReflector = new Reflector(new THREE.PlaneGeometry(4.34, 11.1), {
         clipBias: 0.003,
@@ -1093,8 +2003,8 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       addPlanarReflection(runwayFloorMat, {
         texture: reflectionTexture,
         matrix: reflectionMatrix,
-        strength: 0.95,
-        tint: '#eef2ff',
+        strength: 0.68,
+        tint: '#e2d2c2',
       });
       if (rippleSimulation) {
         waterMaterial = createWaterMaterial({
@@ -1103,6 +2013,10 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
           rippleTexture: rippleSimulation.texture,
           rippleTexel: rippleSimulation.texel,
           rippleStrength: 0.16,
+          flowMap: sharedWaterFlow,
+          color: '#071c24',
+          tint: '#fff0dc',
+          foamColor: '#ffe6c8',
         });
       }
     }
@@ -1111,7 +2025,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       waterSurfaceMat = waterMaterial;
       ownedMaterials.push(waterMaterial);
     } else {
-      const fallbackWater = new THREE.MeshPhysicalMaterial({ color: '#0a1a22', roughness: 0.08, metalness: 0.5, clearcoat: 0.6 });
+      const fallbackWater = new THREE.MeshPhysicalMaterial({ color: '#0a1a22', roughness: 0.08, metalness: 0.4, clearcoat: 0.7, envMapIntensity: 1.1 });
       ownedMaterials.push(fallbackWater);
       waterSurfaceMat = fallbackWater;
     }
@@ -1128,9 +2042,40 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       envMapIntensity: 0.5,
     });
     ownedMaterials.push(rillBasinMat);
+    // Koi pool floor with animated caustics and procedural pebble PBR textures
+    const pebbleTextures = getPondPebbleTextureSet();
+    const pebbleMap = tiled(pebbleTextures.map ?? null, 1.1, 15);
+    const pebbleNormal = tiled(pebbleTextures.normalMap ?? null, 1.1, 15);
+    const poolFloorMat = new THREE.MeshStandardMaterial({
+      color: '#9a8468',
+      ...(pebbleMap ? { map: pebbleMap } : {}),
+      ...(pebbleNormal ? { normalMap: pebbleNormal } : {}),
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughness: 0.84,
+      metalness: 0.03,
+      envMapIntensity: 0.35,
+    });
+    ownedMaterials.push(poolFloorMat);
+    addCaustics(poolFloorMat, { strength: 0.9, color: '#ffd28c' });
     for (const side of [-1, 1]) {
       const rillX = side * 1.78;
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.29, rillLength), rillBasinMat, [rillX, 0.145, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      // Hollow stone basin walls so the water has real depth for refraction and koi
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 0.29, rillLength), rillBasinMat, [side * 1.36, 0.145, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 0.29, rillLength), rillBasinMat, [side * 2.18, 0.145, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.29, 0.06), rillBasinMat, [rillX, 0.145, rillCenterZ + rillLength / 2], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.29, 0.06), rillBasinMat, [rillX, 0.145, rillCenterZ - rillLength / 2], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.03, rillLength), envMaterial('#17181f', 0.8, 0.1), [rillX, 0.015, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      const poolFloor = createMesh(
+        runwayGroup,
+        new THREE.PlaneGeometry(0.84, rillLength - 0.08),
+        poolFloorMat,
+        [rillX, 0.05, rillCenterZ],
+        [-Math.PI / 2, 0, 0],
+        [1, 1, 1],
+        false,
+        false,
+      );
+      poolFloor.name = 'koi-pool-floor';
       createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 0.044, rillLength + 0.04), inlayGold, [side * 2.18, 0.3, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
       createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 0.052, rillLength + 0.04), deckSideMat, [side * 1.36, RUNWAY_TOP - 0.01, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
       createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.05, 0.06), inlayGold, [rillX, 0.296, rillCenterZ + rillLength / 2 + 0.02], [0, 0, 0], [1, 1, 1], false, true);
@@ -1148,105 +2093,101 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       waterMesh.layers.set(1);
       waterMesh.name = 'runway-water-rill';
       waterMeshes.push(waterMesh);
+      gtaoHidden.push(waterMesh);
     }
 
-    // Portal: granite monoliths on steel plinths, brushed metal arch with parallax panel relief
-    const portalStoneMap = tiled(granite?.map ?? null, 1.2, 2.4);
-    const portalStoneNormal = tiled(granite?.normalMap ?? null, 1.2, 2.4);
-    const portalStoneRough = tiled(granite?.roughnessMap ?? null, 1.2, 2.4);
-    const portalStoneHeight = tiled(granite?.heightMap ?? null, 1.2, 2.4);
-    const portalStoneMat = new THREE.MeshStandardMaterial({
-      color: '#6c646a',
-      ...(portalStoneMap ? { map: portalStoneMap } : {}),
-      ...(portalStoneNormal ? { normalMap: portalStoneNormal } : {}),
-      normalScale: new THREE.Vector2(0.8, 0.8),
-      ...(portalStoneRough ? { roughnessMap: portalStoneRough } : {}),
-      roughness: 0.56,
-      metalness: 0.14,
-      envMapIntensity: 0.5,
-    });
-    ownedMaterials.push(portalStoneMat);
-    if (portalStoneHeight) addParallaxOcclusion(portalStoneMat, { heightMap: portalStoneHeight, scale: 0.022, steps: 8 });
+    // Koi fish school swimming in both mirror channels (visible through the refractive water)
+    koiSchools.runway = createKoiSchool();
+    runwayGroup.add(koiSchools.runway.group);
 
-    const archMap = tiled(metal?.map ?? null, 5, 1);
-    const archNormal = tiled(metal?.normalMap ?? null, 5, 1);
-    const archRough = tiled(metal?.roughnessMap ?? null, 5, 1);
-    const archHeight = tiled(metal?.heightMap ?? null, 5, 1);
-    const archMat = new THREE.MeshStandardMaterial({
-      color: '#6f6a67',
-      ...(archMap ? { map: archMap } : {}),
-      ...(archNormal ? { normalMap: archNormal } : {}),
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      ...(archRough ? { roughnessMap: archRough } : {}),
-      roughness: 0.58,
-      metalness: 0.82,
-      envMapIntensity: 0.55,
-    });
-    ownedMaterials.push(archMat);
-    if (archHeight) addParallaxOcclusion(archMat, { heightMap: archHeight, scale: 0.03, steps: 10 });
+    // ---- Shape-grammar palace gate, cloister colonnade, lanterns, banners & SDF guardians ----
+    const palace = palaceTemplate;
+    runwayGroup.add(palace.group);
+    addLanternLights(runwayGroup, palace.lightPoints);
+    const gardenIvyAnchors: Array<{ position: [number, number, number]; yaw: number; length: number; cards: number }> = [...palace.ivyAnchors];
+    const palaceBanners = createBanners(palace.bannerAnchors);
+    if (palaceBanners) runwayGroup.add(palaceBanners);
 
-    const trimMat = inlayGold;
-    const portalZ = -8.35;
+    // SDF-raymarched guardian statues on plinths flanking the palace steps
     for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.62, 4.5, 0.62), portalStoneMat, [side * 2.78, 2.25, portalZ], [0, 0, 0], [1, 1, 1], true, true);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.86, 0.36, 0.86), archMat, [side * 2.78, 0.18, portalZ], [0, 0, 0], [1, 1, 1], true, true);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.8, 0.18, 0.8), trimMat, [side * 2.78, 4.59, portalZ], [0, 0, 0], [1, 1, 1], true, true);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.05, 3.9, 0.68), trimMat, [side * 2.42, 2.2, portalZ], [0, 0, 0], [1, 1, 1], false, true);
-      for (let step = 0; step < 3; step++) {
-        createMesh(runwayGroup, new THREE.BoxGeometry(0.5 - step * 0.12, 0.14, 0.5), archMat, [side * (3.42 + step * 0.2), 0.55 + step * 0.4, portalZ], [0, 0, 0], [1, 1, 1], true, true);
-      }
-      for (let i = 0; i < 5; i++) {
-        createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 3.2 - i * 0.32, 0.18), archMat, [side * (3.28 + i * 0.11), 2.1, portalZ - 0.2], [0, 0, 0], [1, 1, 1], false, true);
-      }
+      const pedestalX = side * 5.35;
+      const pedestalZ = -7.52;
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.92, 1.12, 0.92), palaceDarkMat, [pedestalX, 0.56, pedestalZ], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(1.02, 0.12, 1.02), inlayGold, [pedestalX, 1.16, pedestalZ], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(1.02, 0.16, 1.02), palaceStoneMat, [pedestalX, 0.08, pedestalZ], [0, 0, 0], [1, 1, 1], true, true);
+      const guardian = createSdfStatue({
+        sunDirection: RUNWAY_SUN_DIRECTION,
+        stoneColor: '#e0d3bf',
+        sunColor: '#ffb069',
+        ambientColor: '#5d6a96',
+        scale: 1.22,
+      });
+      guardian.position.set(pedestalX, 1.91, pedestalZ);
+      guardian.rotation.y = side * -0.16;
+      guardian.layers.set(1);
+      runwayGroup.add(guardian);
+      gtaoHidden.push(guardian);
     }
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.7, 0.52, 0.72), archMat, [0, 4.86, portalZ], [0, 0, 0], [1, 1, 1], true, true);
-    createMesh(runwayGroup, new THREE.BoxGeometry(5.86, 0.05, 0.78), trimMat, [0, 4.58, portalZ], [0, 0, 0], [1, 1, 1], false, true);
 
-    // Main LED brand screen above the portal
+    // Main LED brand screen mounted in the palace tower
     const initialScreen = sceneTexture(screenTexture('PRAHA', 'Runway Show', 'Atelier Collection', '#d4b06d', true));
     runwayScreenTexture = initialScreen;
-    const screenMat = new THREE.MeshStandardMaterial({ map: initialScreen, emissive: new THREE.Color('#ffffff'), emissiveMap: initialScreen, emissiveIntensity: 0.95, roughness: 0.58, metalness: 0.05 });
+    const screenMat = new THREE.MeshStandardMaterial({ map: initialScreen, emissive: new THREE.Color('#ffffff'), emissiveMap: initialScreen, emissiveIntensity: 1.05, roughness: 0.58, metalness: 0.05 });
     runwaySignMaterial = screenMat;
     ownedMaterials.push(screenMat);
-    createMesh(runwayGroup, new THREE.PlaneGeometry(5.5, 2.68), screenMat, [0, 6.52, -8.22], [0, 0, 0], [1, 1, 1], false, false);
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.1, 0.16, 0.34), archMat, [0, 7.93, -8.28], [0, 0, 0], [1, 1, 1], false, true);
-    for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.18, 2.86, 0.34), archMat, [side * 2.84, 6.52, -8.28], [0, 0, 0], [1, 1, 1], false, true);
-    }
-    // Side LED panels with deco pattern
-    const sideTex = sceneTexture(sidePanelTexture('#d4b06d'));
-    const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, emissive: new THREE.Color('#ffffff'), emissiveMap: sideTex, emissiveIntensity: 0.55, roughness: 0.65 });
-    ownedMaterials.push(sideMat);
-    for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.PlaneGeometry(1.55, 5.2), sideMat, [side * 5.4, 3.35, -8.86], [0, -side * 0.42, 0], [1, 1, 1], false, false);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.2, 5.8, 0.4), archMat, [side * 6.1, 3.35, -9.1], [0, -side * 0.42, 0], [1, 1, 1], false, true);
-    }
-    // Overhead lighting truss
-    const trussMat = envMaterial('#232832', 0.42, 0.55);
-    for (const z of [-7.6, -3.8, 0, 2.6]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(7.4, 0.18, 0.18), trussMat, [0, 7.35, z], [0, 0, 0], [1, 1, 1], false, false);
-      createMesh(runwayGroup, new THREE.BoxGeometry(7.4, 0.05, 0.05), trussMat, [0, 7.68, z], [0, 0, 0], [1, 1, 1], false, false);
-      for (let x = -3.4; x <= 3.4; x += 0.4) {
-        createMesh(runwayGroup, new THREE.BoxGeometry(0.035, 0.36, 0.035), trussMat, [x, 7.5, z], [0.42, 0, 0], [1, 1, 1], false, false);
-      }
-    }
-    for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.18, 7.4, 0.18), trussMat, [side * 3.7, 3.7, -2.5], [0, 0, 0], [1, 1, 1], false, false);
-    }
+    createMesh(runwayGroup, new THREE.PlaneGeometry(5.42, 2.58), screenMat, [0, 6.55, -8.2], [0, 0, 0], [1, 1, 1], false, false);
+    // Slim suspension cables for the stage lights (the open courtyard has no ceiling truss)
+    const riggingMat = envMaterial('#232832', 0.42, 0.55);
 
     // Backstage dressing room behind portal
     createMesh(runwayGroup, new THREE.BoxGeometry(6.2, 0.04, 3.1), envMaterial('#2f2b28', 0.6, 0.16), [0, RUNWAY_TOP - 0.008, -10.15], [0, 0, 0], [1, 1, 1], false, true);
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.2, 4.2, 0.18), envMaterial('#1a1614', 0.82), [0, 2.4, -11.65], [0, 0, 0], [1, 1, 1], false, true);
+    // Backstage wall with a grand doorway the models emerge from and disappear into
+    const doorHalfW = 0.98;
+    const doorTopY = RUNWAY_TOP + 0.012 + 2.98;
+    const backWallMat = envMaterial('#231a16', 0.84);
+    for (const side of [-1, 1]) {
+      const segW = 3.1 - doorHalfW;
+      createMesh(runwayGroup, new THREE.BoxGeometry(segW, 4.2, 0.2), backWallMat, [side * (doorHalfW + segW / 2), 2.4, -11.65], [0, 0, 0], [1, 1, 1], false, true);
+    }
+    const lintelH = 4.5 - doorTopY;
+    createMesh(runwayGroup, new THREE.BoxGeometry(doorHalfW * 2, lintelH, 0.2), backWallMat, [0, doorTopY + lintelH / 2, -11.65], [0, 0, 0], [1, 1, 1], false, true);
+    // Carved stone and gold door surround
+    for (const side of [-1, 1]) {
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.2, 3.12, 0.36), palaceStoneMat, [side * (doorHalfW + 0.1), RUNWAY_TOP + 0.012 + 1.56, -11.58], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.05, 2.98, 0.38), inlayGold, [side * (doorHalfW - 0.015), RUNWAY_TOP + 0.012 + 1.49, -11.54], [0, 0, 0], [1, 1, 1], false, false);
+    }
+    createMesh(runwayGroup, new THREE.BoxGeometry(doorHalfW * 2 + 0.56, 0.28, 0.42), palaceStoneMat, [0, doorTopY + 0.16, -11.58], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(doorHalfW * 2 + 0.24, 0.06, 0.46), inlayGold, [0, doorTopY + 0.015, -11.54], [0, 0, 0], [1, 1, 1], false, false);
+    // Dark corridor beyond the wall so models vanish inside the wall
+    const tunnelMat = envMaterial('#0d0b0a', 0.96, 0.0);
+    createMesh(runwayGroup, new THREE.BoxGeometry(doorHalfW * 2, 0.03, 1.45), envMaterial('#18130f', 0.86), [0, RUNWAY_TOP + 0.008, -12.38], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 3.02, 1.45), tunnelMat, [-doorHalfW, RUNWAY_TOP + 0.012 + 1.51, -12.38], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 3.02, 1.45), tunnelMat, [doorHalfW, RUNWAY_TOP + 0.012 + 1.51, -12.38], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(doorHalfW * 2, 0.06, 1.45), tunnelMat, [0, doorTopY + 0.02, -12.38], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(doorHalfW * 2, 3.04, 0.06), tunnelMat, [0, RUNWAY_TOP + 0.012 + 1.52, -13.08], [0, 0, 0], [1, 1, 1], false, true);
+    // Warm threshold lamp inside the doorway silhouettes the models
+    createMesh(runwayGroup, new THREE.BoxGeometry(0.42, 0.03, 0.06), emissiveMaterial('#ffbf7a', 2.2), [0, doorTopY - 0.06, -12.72], [0, 0, 0], [1, 1, 1], false, false);
+    // Door leaves folded open inside the corridor + carved gold studs
+    const backDoorWood = getWoodMaterial();
+    const backDoorPaper = getLanternPaperMaterial();
+    for (const side of [-1, 1]) {
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.07, 2.86, 0.96), backDoorWood, [side * (doorHalfW - 0.055), RUNWAY_TOP + 0.012 + 1.45, -12.16], [0, 0, 0], [1, 1, 1], false, true);
+      for (let stud = 0; stud < 4; stud++) {
+        createMesh(runwayGroup, new THREE.BoxGeometry(0.025, 0.09, 0.09), inlayGold, [side * (doorHalfW - 0.1), RUNWAY_TOP + 0.012 + 0.72 + stud * 0.72, -12.16], [0, 0, 0], [1, 1, 1], false, false);
+      }
+      // Paper lanterns flanking the lintel
+      createMesh(runwayGroup, new THREE.SphereGeometry(1, 12, 8), backDoorPaper, [side * 1.34, 3.5, -11.42], [0, 0, 0], [0.16, 0.21, 0.13], false, false);
+    }
     for (const side of [-1, 1]) {
       createMesh(runwayGroup, new THREE.BoxGeometry(0.18, 4.2, 3.1), envMaterial('#171412', 0.84), [side * 3.1, 2.4, -10.15], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(3.1 - 1.24, 0.08, 0.18), envMaterial('#c8a565', 0.32, 0.7), [side * (1.24 + (3.1 - 1.24) / 2), 3.44, -11.52], [0, 0, 0], [1, 1, 1], false, false);
     }
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.2, 0.08, 0.18), envMaterial('#c8a565', 0.32, 0.7), [0, 2.45, -11.52], [0, 0, 0], [1, 1, 1], false, false);
-    // Vanity mirrors with warm bulbs
+    // Vanity mirrors with warm bulbs flank the doorway on the back wall
     const bulbGeo = new THREE.SphereGeometry(0.035, 10, 8);
     const bulbMat = emissiveMaterial('#ffe2a8', 1.6);
     const mirrorMat = new THREE.MeshBasicMaterial({ map: sceneTexture(vanityMirrorTexture()) });
     ownedMaterials.push(mirrorMat);
-    const vanityXs = [-1.85, 0, 1.85];
+    const vanityXs = [-2.22, 2.22];
     for (const vx of vanityXs) {
       createMesh(runwayGroup, new THREE.BoxGeometry(1.05, 1.85, 0.06), envMaterial('#b99b6d', 0.42, 0.45), [vx, 2.0, -11.48], [0, 0, 0], [1, 1, 1], false, true);
       const mirror = createMesh(runwayGroup, new THREE.PlaneGeometry(0.88, 1.58), mirrorMat, [vx, 2.02, -11.44], [0, 0, 0], [1, 1, 1], false, false);
@@ -1266,18 +2207,18 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       createMesh(runwayGroup, new THREE.BoxGeometry(0.16, 0.12, 0.16), emissiveMaterial('#e8c98f', 0.5), [vx - 0.34, 1.12, -11.12], [0, 0, 0], [1, 1, 1], false, false);
       createMesh(runwayGroup, new THREE.CylinderGeometry(0.028, 0.036, 0.14, 12), envMaterial('#b56a7a', 0.35, 0.05), [vx + 0.3, 1.12, -11.14], [0, 0, 0], [1, 1, 1], false, false);
     }
-    // Garment rail in backstage
-    createMesh(runwayGroup, new THREE.CylinderGeometry(0.025, 0.025, 2.4, 10), envMaterial('#b79a64', 0.32, 0.75), [2.25, 1.85, -11.05], [0, 0, Math.PI / 2], [1, 1, 1], false, false);
-    for (const sx of [1.1, 3.4]) {
-      createMesh(runwayGroup, new THREE.CylinderGeometry(0.025, 0.025, 1.85, 10), envMaterial('#b79a64', 0.32, 0.75), [sx, 0.94, -11.05], [0, 0, 0], [1, 1, 1], false, false);
+    // Garment rail along the right backstage wall, clear of the doorway
+    createMesh(runwayGroup, new THREE.CylinderGeometry(0.025, 0.025, 1.95, 10), envMaterial('#b79a64', 0.32, 0.75), [2.72, 1.85, -9.95], [Math.PI / 2, 0, 0], [1, 1, 1], false, false);
+    for (const sz of [-10.9, -9.0]) {
+      createMesh(runwayGroup, new THREE.CylinderGeometry(0.025, 0.025, 1.85, 10), envMaterial('#b79a64', 0.32, 0.75), [2.72, 0.94, sz], [0, 0, 0], [1, 1, 1], false, false);
     }
     const railColors = ['#8f3b4a', '#c7a36a', '#384b6c', '#d8d1c5', '#3f5c48'];
     railColors.forEach((color, index) => {
-      const hang = createMesh(runwayGroup, new THREE.BoxGeometry(0.32, 0.9 + (index % 2) * 0.25, 0.055), envMaterial(color, 0.82), [1.28 + index * 0.38, 1.32, -11.05], [0, 0.06 * (index - 2), 0], [1, 1, 1], false, true);
+      const hang = createMesh(runwayGroup, new THREE.BoxGeometry(0.32, 0.9 + (index % 2) * 0.25, 0.055), envMaterial(color, 0.82), [2.71, 1.32, -10.62 + index * 0.34], [0, Math.PI / 2 + 0.06 * (index - 2), 0], [1, 1, 1], false, true);
       hang.name = 'backstage-garment';
-      createMesh(runwayGroup, new THREE.TorusGeometry(0.055, 0.006, 6, 14, Math.PI), envMaterial('#c8a565', 0.3, 0.75), [1.28 + index * 0.38, 1.77 + (index % 2) * 0.125, -11.05], [0, 0, 0], [1, 1, 1], false, false);
+      createMesh(runwayGroup, new THREE.TorusGeometry(0.055, 0.006, 6, 14, Math.PI), envMaterial('#c8a565', 0.3, 0.75), [2.7, 1.77 + (index % 2) * 0.125, -10.62 + index * 0.34], [0, Math.PI / 2, 0], [1, 1, 1], false, false);
     });
-    createMesh(runwayGroup, new THREE.BoxGeometry(0.8, 0.52, 0.42), envMaterial('#1f242c', 0.6), [2.25, 0.28, -10.7], [0, 0, 0], [1, 1, 1], true, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(0.8, 0.52, 0.42), envMaterial('#1f242c', 0.6), [-2.55, 0.28, -9.05], [0, 0, 0], [1, 1, 1], true, true);
     const backLight = new THREE.PointLight(0xffd9a6, 0.9, 6.5, 2);
     backLight.position.set(0, 3.2, -10.2);
     runwayGroup.add(backLight);
@@ -1542,7 +2483,7 @@ diffuseColor.rgb = crowdColor;`);
     ];
     for (const config of spotConfigs) {
       const fixture = new THREE.Group();
-      fixture.position.set(config.x, 7.25, config.z);
+      fixture.position.set(config.x, 8.2, config.z);
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.34, 14), envMaterial('#15171c', 0.36, 0.55));
       body.rotation.x = Math.PI / 2;
       body.position.z = 0.12;
@@ -1556,13 +2497,16 @@ diffuseColor.rgb = crowdColor;`);
       fixture.rotation.set(config.tiltX, 0, config.tiltZ);
       runwayGroup.add(fixture);
       const light = new THREE.SpotLight(new THREE.Color(config.color), config.intensity, 24, Math.PI / 8.5, 0.6, 1.15);
-      light.position.set(config.x, 7.1, config.z);
+      light.position.set(config.x, 8.05, config.z);
       light.target.position.set(0, 1.1, 0.4);
       runwayGroup.add(light, light.target);
-      const coneMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(config.color), transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const coneMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(config.color), transparent: true, opacity: 0.016, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
       ownedMaterials.push(coneMaterial);
-      const cone = createMesh(runwayGroup, new THREE.ConeGeometry(0.95, 6.2, 20, 1, true), coneMaterial, [config.x, 4.15, config.z], [0, 0, 0], [1, 1, 1], false, false);
+      const cone = createMesh(runwayGroup, new THREE.ConeGeometry(0.7, 6.2, 20, 1, true), coneMaterial, [config.x, 4.15, config.z], [0, 0, 0], [1, 1, 1], false, false);
       cone.name = 'spotlight-beam';
+      cone.visible = false;
+      // Slim suspension cable rising out of frame
+      createMesh(runwayGroup, new THREE.CylinderGeometry(0.011, 0.011, 4.8, 6), riggingMat, [config.x, 10.55, config.z], [0, 0, 0], [1, 1, 1], false, false);
       runwaySpotlights.push({ light, cone, fixture, baseX: config.x, baseZ: config.z, color: config.color });
     }
     // Flash sprite pool
@@ -1617,10 +2561,10 @@ diffuseColor.rgb = crowdColor;`);
       runwayGroup.add(planter);
     });
 
-    // Smoke machine heads at the pit corners and volumetric fog volumes across the stage
+    // Smoke machine heads at the pit corners and warm volumetric stage fog
     for (const side of [-1, 1]) {
       createMesh(runwayGroup, new THREE.BoxGeometry(0.36, 0.2, 0.28), envMaterial('#1b1e25', 0.42, 0.5), [side * 1.05, 0.14, 3.55], [0, side * -0.3, 0], [1, 1, 1], false, true);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.05, 0.03, 0.02), emissiveMaterial('#8fe3ff', 2.0), [side * 1.05, 0.23, 3.7], [0, 0, 0], [1, 1, 1], false, false);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.05, 0.03, 0.02), emissiveMaterial('#ffcf8a', 2.0), [side * 1.05, 0.23, 3.7], [0, 0, 0], [1, 1, 1], false, false);
     }
     const smokeSpecs: Array<{
       width: number;
@@ -1634,10 +2578,8 @@ diffuseColor.rgb = crowdColor;`);
       speed: number;
       steps: number;
     }> = [
-      { width: 5.4, height: 1.15, depth: 2.9, position: [0, 0.66, 3.25], color: '#9db2d9', edge: '#0f1420', density: 0.46, seed: 1.3, speed: 0.3, steps: 9 },
-      { width: 5.0, height: 2.5, depth: 2.0, position: [0, 1.9, -10.5], color: '#b9c6e8', edge: '#151b2b', density: 0.42, seed: 2.1, speed: 0.24, steps: 8 },
-      { width: 1.15, height: 2.9, depth: 1.15, position: [-2.05, 3.55, -8.02], color: '#ffd6ab', edge: '#2a1c1f', density: 0.46, seed: 3.7, speed: 0.42, steps: 9 },
-      { width: 1.15, height: 2.9, depth: 1.15, position: [2.05, 3.55, -8.02], color: '#c6d9ff', edge: '#141d35', density: 0.46, seed: 4.9, speed: 0.42, steps: 9 },
+      { width: 5.2, height: 0.72, depth: 2.4, position: [0, 0.4, 3.35], color: '#b8a39c', edge: '#2a1c1c', density: 0.24, seed: 1.3, speed: 0.28, steps: 8 },
+      { width: 4.2, height: 1.7, depth: 1.6, position: [0, 1.25, -10.35], color: '#b3a3ab', edge: '#1e161e', density: 0.16, seed: 2.1, speed: 0.22, steps: 8 },
     ];
     for (const spec of smokeSpecs) {
       const mesh = createSmokeVolume({
@@ -1655,12 +2597,173 @@ diffuseColor.rgb = crowdColor;`);
       // Layer 1: seen by the main camera, skipped by the planar reflection pass to save fill-rate.
       mesh.layers.set(1);
       runwayGroup.add(mesh);
+      gtaoHidden.push(mesh);
       const material = mesh.material as THREE.ShaderMaterial;
       ownedMaterials.push(material);
       smokeVolumes.push({ mesh, material, inverse: new THREE.Matrix4() });
     }
 
-    // Cinematic post-processing (per-object motion blur, heat haze, god rays)
+    // ---- Golden-hour sky with volumetric clouds, SDF cliffs, blossom grove and mist ----
+    const runwaySky = createSkyDome(RUNWAY_SUN_DIRECTION, 0.37, SKY_PALETTES.golden);
+    runwaySky.mesh.layers.set(1);
+    runwayGroup.add(runwaySky.mesh);
+    gtaoHidden.push(runwaySky.mesh);
+    skyDomes.runway = runwaySky;
+
+    const cliffs = createCliffBackdrop();
+    runwayGroup.add(cliffs.group);
+    gardenIvyAnchors.push(...cliffs.ivyAnchors);
+    // Far scenery lives on layer 1: visible to the main camera, skipped by the reflection pass.
+    cliffs.group.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) object.layers.set(1);
+    });
+
+    const grove = createBlossomGrove([
+      { x: -9.9, z: -5.4, scale: 1.05, seed: 11 },
+      { x: 9.9, z: -5.6, scale: 1.0, seed: 23 },
+      { x: -10.3, z: 0.6, scale: 0.95, seed: 37 },
+      { x: 10.2, z: 0.3, scale: 1.0, seed: 41 },
+      { x: -12.6, z: -13.2, scale: 1.28, seed: 53 },
+      { x: 12.2, z: -13.6, scale: 1.22, seed: 67 },
+      { x: -10.0, z: 5.6, scale: 0.92, seed: 71 },
+      { x: 10.1, z: 5.5, scale: 0.9, seed: 83 },
+    ]);
+    runwayGroup.add(grove.group);
+    grove.group.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) object.layers.set(1);
+    });
+
+    const grass = createGrassField([
+      { x0: -16.5, x1: -7.05, z0: -14.5, z1: 7.8, count: 170 },
+      { x0: 7.05, x1: 16.5, z0: -14.5, z1: 7.8, count: 170 },
+      { x0: -16.5, x1: 16.5, z0: -22.5, z1: -14.2, count: 150, y: -0.02 },
+      { x0: -9.0, x1: -5.5, z0: 3.2, z1: 7.4, count: 45 },
+      { x0: 5.5, x1: 9.0, z0: 3.2, z1: 7.4, count: 45 },
+      { x0: -7.2, x1: 7.2, z0: 5.0, z1: 7.9, count: 40 },
+    ]);
+    if (grass) {
+      grass.layers.set(1);
+      runwayGroup.add(grass);
+    }
+
+    const ivy = createHangingIvy(gardenIvyAnchors);
+    if (ivy) {
+      ivy.layers.set(1);
+      runwayGroup.add(ivy);
+    }
+
+    // Waterfalls: two carved spouts feed the koi rills, plus distant cliff falls
+    for (const side of [-1, 1]) {
+      // Carved stone spout projecting from the gate pier
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.82, 0.13, 0.38), palaceDarkMat, [side * 1.78, 2.12, -8.38], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.76, 0.045, 0.05), inlayGold, [side * 1.78, 2.05, -8.2], [0, 0, 0], [1, 1, 1], false, false);
+      const rillFall = createMesh(runwayGroup, new THREE.PlaneGeometry(0.72, 1.76, 1, 6), rillWaterfallMat, [side * 1.78, 1.18, -8.14], [0, 0, 0], [1, 1, 1], false, false);
+      rillFall.layers.set(1);
+      rillFall.renderOrder = 4;
+      rillFall.name = 'rill-waterfall';
+      gtaoHidden.push(rillFall);
+    }
+    for (const fall of cliffs.waterfalls) {
+      const height = fall.topY - fall.bottomY;
+      const sheet = createMesh(
+        runwayGroup,
+        new THREE.PlaneGeometry(fall.width, height, 1, 8),
+        cliffWaterfallMat,
+        [fall.x, fall.bottomY + height / 2, fall.z],
+        [0, fall.x < 0 ? 0.1 : -0.1, 0],
+        [1, 1, 1],
+        false,
+        false,
+      );
+      sheet.layers.set(1);
+      sheet.renderOrder = 4;
+      sheet.name = 'cliff-waterfall';
+      gtaoHidden.push(sheet);
+    }
+
+    // Flow-mapped spray, drifting blossom petals and lantern embers (GPU particles)
+    const petalTexture = petalTex;
+    const mistTexture = mistTex;
+    if (petalTexture) {
+      const petals = createParticleSystem({
+        kind: 'petal',
+        count: 200,
+        texture: petalTexture,
+        origin: [0, 0.2, -1.0],
+        area: [17, 10.5, 15],
+        size: 0.075,
+        opacity: 0.85,
+        color: '#ffe0e8',
+        seed: 7,
+      });
+      runwayGroup.add(petals);
+      particleSystems.push(petals);
+    }
+    if (mistTexture) {
+      for (const side of [-1, 1]) {
+        const spray = createParticleSystem({
+          kind: 'mist',
+          count: 42,
+          texture: mistTexture,
+          origin: [side * 1.78, 0.36, -8.0],
+          area: [0.62, 0.5, 0.55],
+          size: 0.21,
+          opacity: 0.3,
+          color: '#ffe9d4',
+          seed: 31 + side,
+          speed: 0.6,
+        });
+        runwayGroup.add(spray);
+        particleSystems.push(spray);
+      }
+      for (const origin of cliffs.mistOrigins) {
+        const spray = createParticleSystem({
+          kind: 'mist',
+          count: 80,
+          texture: mistTexture,
+          origin,
+          area: [3.0, 3.2, 1.6],
+          size: 0.95,
+          opacity: 0.22,
+          color: '#ffe2c8',
+          seed: 51 + Math.round(origin[0]),
+          speed: 0.32,
+        });
+        runwayGroup.add(spray);
+        particleSystems.push(spray);
+      }
+      const embersA = createParticleSystem({
+        kind: 'ember',
+        count: 50,
+        texture: mistTexture,
+        origin: [-5.55, 2.2, -2.0],
+        area: [1.0, 3.2, 8.0],
+        size: 0.028,
+        opacity: 0.6,
+        color: '#ffc46b',
+        seed: 91,
+      });
+      const embersB = createParticleSystem({
+        kind: 'ember',
+        count: 50,
+        texture: mistTexture,
+        origin: [5.55, 2.2, -2.0],
+        area: [1.0, 3.2, 8.0],
+        size: 0.028,
+        opacity: 0.6,
+        color: '#ffc46b',
+        seed: 95,
+      });
+      runwayGroup.add(embersA, embersB);
+      particleSystems.push(embersA, embersB);
+    }
+    for (const system of particleSystems) {
+      const material = system.material as THREE.ShaderMaterial;
+      ownedMaterials.push(material);
+      gtaoHidden.push(system);
+    }
+
+    // Cinematic post-processing (GTAO, per-object motion blur, heat haze, god rays, bloom)
     if (webglRenderer) {
       runwayPostFX = new RunwayPostFX({
         renderer: webglRenderer,
@@ -1670,8 +2773,66 @@ diffuseColor.rgb = crowdColor;`);
         width: host.clientWidth || window.innerWidth || 1280,
         height: host.clientHeight || window.innerHeight || 800,
         pixelRatio: renderer.getPixelRatio(),
+        reflector: runwayReflector,
+        waterMaterial,
+        gtaoHidden,
+        refractionEnabled: Boolean(waterMaterial),
       });
     }
+  }
+
+  // Per-stage post-processing configuration: one shared composer switches stage focus (reflector,
+  // refraction water, GTAO masking, motion-blur root) and frame parameters when the mode changes.
+  const stagePostConfigs: Record<SceneMode, {
+    modelsRoot: THREE.Group | null;
+    reflector: THREE.Object3D | null;
+    waterMaterial: THREE.ShaderMaterial | null;
+    gtaoHidden: THREE.Object3D[];
+    godAnchors: Array<{ position: THREE.Vector3; intensity: number }>;
+    heat: number;
+    god: number;
+    blur: number;
+  }> = {
+    atelier: {
+      modelsRoot: null,
+      reflector: atelierReflector,
+      waterMaterial: atelierWaterMaterial,
+      gtaoHidden: atelierGtaoHidden,
+      godAnchors: atelierGodAnchors,
+      heat: 0.05,
+      god: 0.22,
+      blur: 0,
+    },
+    boutique: {
+      modelsRoot: null,
+      reflector: boutiqueReflector,
+      waterMaterial: boutiqueWaterMaterial,
+      gtaoHidden: boutiqueGtaoHidden,
+      godAnchors: boutiqueGodAnchors,
+      heat: 0.06,
+      god: 0.28,
+      blur: 0,
+    },
+    runway: {
+      modelsRoot: runwayModelsGroup,
+      reflector: runwayReflector,
+      waterMaterial,
+      gtaoHidden,
+      godAnchors: runwayGodAnchors,
+      heat: 0.42,
+      god: 0.5,
+      blur: 0.42,
+    },
+  };
+  function applyStageForMode(target: SceneMode): void {
+    if (!runwayPostFX) return;
+    const config = stagePostConfigs[target];
+    runwayPostFX.setStage({
+      modelsRoot: config.modelsRoot,
+      reflector: config.reflector,
+      waterMaterial: config.waterMaterial,
+      gtaoHidden: config.gtaoHidden,
+    });
   }
 
   function disposeRunwayModels(): void {
@@ -1716,7 +2877,7 @@ diffuseColor.rgb = crowdColor;`);
       const character = createCharacter(appearance, {
         outfit: product.design, clip: 'idle', expression: index % 2 === 0 ? 'confident' : 'serious', lod: 'high',
       });
-      character.root.position.set((index - 1.5) * 0.62, RUNWAY_TOP + 0.01, RUNWAY_START_Z + index * 0.3);
+      character.root.position.set(0, RUNWAY_TOP + 0.01, -12.15);
       character.root.rotation.y = 0;
       runwayModelsGroup.add(character.root);
       csmify(character.root);
@@ -1734,7 +2895,7 @@ diffuseColor.rgb = crowdColor;`);
       runtime.character.setClip('idle', 0.2);
       runtime.lastClip = 'idle';
       runtime.character.root.visible = true;
-      runtime.character.root.position.set((runtime.index - 1.5) * 0.62, RUNWAY_TOP + 0.01, RUNWAY_START_Z + runtime.index * 0.3);
+      runtime.character.root.position.set(0, RUNWAY_TOP + 0.01, -12.15);
       runtime.character.root.rotation.y = 0;
     });
   }
@@ -1755,8 +2916,8 @@ diffuseColor.rgb = crowdColor;`);
       if (runwayCameraMode === 'auto') {
         controls.enabled = false;
         const t = performance.now() * 0.00012;
-        const desiredPos = new THREE.Vector3(Math.sin(t) * 4.6, 3.0, 7.8);
-        const desiredLook = new THREE.Vector3(0, 1.5, -1.6);
+        const desiredPos = new THREE.Vector3(Math.sin(t) * 5.8, 4.1, 9.6);
+        const desiredLook = new THREE.Vector3(0, 3.2, -5.5);
         camera.position.lerp(desiredPos, 1 - Math.exp(-delta * 1.4));
         runwayLookTarget.lerp(desiredLook, 1 - Math.exp(-delta * 1.6));
         camera.lookAt(runwayLookTarget);
@@ -1786,9 +2947,11 @@ diffuseColor.rgb = crowdColor;`);
       const delay = prepDuration + index * stagger;
       const t = showTime - delay;
       const root = runtime.character.root;
-      const startX = (index - 1.5) * 0.5;
+      const lineupX = (index - 1.5) * 0.58;
+      const lineupZ = -10.18 + index * 0.2;
+      const startX = lineupX;
       const slotX = (index - 1.5) * 0.62;
-      const zStart = RUNWAY_START_Z + index * 0.3;
+      const zStart = lineupZ;
       let clip: AnimationClipId = 'idle';
       let x = startX;
       let z = zStart;
@@ -1796,20 +2959,32 @@ diffuseColor.rgb = crowdColor;`);
       let visible = true;
       let speedScale = 1;
       if (showTime < prepDuration) {
-        // Backstage prep atmosphere: models inspect their looks and take positions at the portal
-        const prep = showTime / prepDuration;
-        if (index === 0) clip = prep < 0.6 ? 'examine' : 'pose';
-        else if (index === 1) clip = prep < 0.55 ? 'pose' : 'idle';
-        else if (index === 2) clip = prep < 0.5 ? 'examine' : 'idle';
-        else clip = 'idle';
-        x = (index - 1.5) * 0.58;
-        z = -10.18 + index * 0.2;
-        rotY = index % 2 === 0 ? 0.35 : -0.25;
-        if (activeIndex < 0) { activeIndex = index; activePhase = 'prep'; activeProgUpdate(activeProgress, prep); }
+        // Backstage prep: each model steps out of the doorway inside the wall,
+        // then inspects their look and lines up before the gate.
+        const emergeStart = index * 0.42;
+        const emerge = clamp01((showTime - emergeStart) / 1.4);
+        if (emerge < 1) {
+          const eased = emerge * emerge * (3 - 2 * emerge);
+          x = THREE.MathUtils.lerp(0, lineupX, eased);
+          z = THREE.MathUtils.lerp(-12.15, lineupZ, eased);
+          rotY = 0;
+          clip = 'runway';
+          speedScale = 0.9;
+        } else {
+          const settle = clamp01((showTime - emergeStart - 1.4) / Math.max(0.3, prepDuration - emergeStart - 1.4));
+          if (index === 0) clip = settle < 0.55 ? 'examine' : 'pose';
+          else if (index === 1) clip = settle < 0.5 ? 'pose' : 'idle';
+          else if (index === 2) clip = settle < 0.5 ? 'examine' : 'idle';
+          else clip = 'idle';
+          x = lineupX;
+          z = lineupZ;
+          rotY = index % 2 === 0 ? 0.35 : -0.25;
+        }
+        if (activeIndex < 0) { activeIndex = index; activePhase = 'prep'; activeProgUpdate(activeProgress, showTime / prepDuration); }
       } else if (t < 0) {
         clip = 'idle';
-        x = startX;
-        z = zStart;
+        x = lineupX;
+        z = lineupZ;
         rotY = 0;
       } else if (t < walkInDuration) {
         const p = clamp01(t / walkInDuration);
@@ -1821,7 +2996,7 @@ diffuseColor.rgb = crowdColor;`);
         // Match stride speed to root motion in world units/sec
         const distance = Math.abs(RUNWAY_FRONT_Z - zStart);
         const speed = distance / walkInDuration;
-        const naturalSpeed = 1.15;
+        const naturalSpeed = 1.123;
         speedScale = speed / naturalSpeed;
         if (activeIndex < 0) { activeIndex = index; activePhase = 'walk'; activeProgress = p; }
       } else if (t < walkInDuration + poseDuration) {
@@ -1841,12 +3016,13 @@ diffuseColor.rgb = crowdColor;`);
       } else if (t < walkInDuration + poseDuration + turnDuration + walkBackDuration) {
         const p = clamp01((t - walkInDuration - poseDuration - turnDuration) / walkBackDuration);
         const eased = p * p * (3 - 2 * p);
-        z = THREE.MathUtils.lerp(RUNWAY_FRONT_Z, RUNWAY_START_Z - 1.3, eased);
-        x = THREE.MathUtils.lerp(slotX, startX, eased);
+        // Walk back through the gate and vanish through the doorway inside the backstage wall
+        z = THREE.MathUtils.lerp(RUNWAY_FRONT_Z, -12.25, eased);
+        x = THREE.MathUtils.lerp(slotX, (index - 1.5) * 0.26, eased);
         rotY = Math.PI;
         clip = 'runway';
-        const distance = Math.abs(RUNWAY_FRONT_Z - (RUNWAY_START_Z - 1.3));
-        speedScale = (distance / walkBackDuration) / 1.15;
+        const distance = Math.abs(RUNWAY_FRONT_Z - -12.25);
+        speedScale = (distance / walkBackDuration) / 1.123;
         if (activeIndex < 0) { activeIndex = index; activePhase = 'walkback'; activeProgress = p; }
       } else {
         visible = false;
@@ -1884,10 +3060,14 @@ diffuseColor.rgb = crowdColor;`);
         desiredPos = new THREE.Vector3(0.55 - t * 0.9, 2.95 - t * 0.45, 1.9 - t * 5.6);
         desiredLook = new THREE.Vector3(-0.1, 1.8, -10.2);
       } else if (showTime < prepDuration + 3.0) {
-        // Wide establishing shot of entire runway and brand screen
+        // Wide establishing shot: palace gate, golden sky, cliffs, grove and the runway
         const t = (showTime - prepDuration) / 3.0;
-        desiredPos = new THREE.Vector3((-3.3 + t * 2.2) * (narrow ? 0.55 : 1), 3.55, 6.9 + (narrow ? 1.1 : 0));
-        desiredLook = new THREE.Vector3(0, 1.8, -2.6);
+        desiredPos = new THREE.Vector3(
+          (-6.8 + t * 3.2) * (narrow ? 0.34 : 1),
+          6.05,
+          15.2 + (narrow ? 2.0 : 0),
+        );
+        desiredLook = new THREE.Vector3(0, narrow ? 5.2 : 5.9, -8.6);
       } else if (activePhase === 'walk' && activeRuntime) {
         const p = activeProgress;
         const px = activeModelPosition.x;
@@ -1916,8 +3096,8 @@ diffuseColor.rgb = crowdColor;`);
         desiredPos = new THREE.Vector3(mx + 1.15 * sideScale, 2.35, mz + 2.35 * distScale);
         desiredLook = new THREE.Vector3(mx, activeModelPosition.y - 0.08, mz - 0.15);
       } else {
-        desiredPos = new THREE.Vector3(Math.sin(showTime * 0.14) * 3.4, 3.1, 7.2);
-        desiredLook = new THREE.Vector3(0, 1.45, -1.4);
+        desiredPos = new THREE.Vector3(Math.sin(showTime * 0.14) * 5.8, 4.3, 9.8);
+        desiredLook = new THREE.Vector3(0, 3.4, -5.5);
       }
       const follow = 1 - Math.exp(-delta * (activePhase === 'walk' || activePhase === 'walkback' ? 1.9 : 1.45));
       camera.position.lerp(desiredPos, follow);
@@ -2044,9 +3224,10 @@ diffuseColor.rgb = crowdColor;`);
     if (turn !== 0) root.rotation.y += turn * delta * 2.3;
     const move = (atelierKeys.up ? 1 : 0) - (atelierKeys.down ? 1 : 0);
     if (move !== 0) {
-      const reach = 0.58 * delta * move;
-      root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(root.rotation.y) * reach, -1.55, 1.55);
-      root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(root.rotation.y) * reach, -1.15, 1.3);
+      // 0.9 m/s matches the walk clip's planted-foot stride so the feet do not slide.
+      const reach = 0.9 * delta * move;
+      root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(root.rotation.y) * reach, -1.65, 1.65);
+      root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(root.rotation.y) * reach, -1.65, 1.65);
     }
   }
 
@@ -2118,11 +3299,11 @@ diffuseColor.rgb = crowdColor;`);
     atelierProps.visible = false;
     backdropMaterial.map = atelierPhotoMode ? atelierBackdrops.ivory : atelierBackdrops[atelierBackground];
     backdropMaterial.needsUpdate = true;
+    syncAtelierSetVisibility();
     if (mode === 'atelier') {
       if (previousView !== atelierCameraView || previousPhoto !== atelierPhotoMode || previousAutoRotate !== atelierAutoRotate) applyAtelierCamera();
       else controls.autoRotate = atelierAutoRotate || atelierCameraView === 'orbit';
       applyLightingForMode();
-      scene.background = atelierPhotoMode ? new THREE.Color('#e9e5de') : atelierBackgroundColor(atelierBackground);
     }
   }
 
@@ -2183,14 +3364,15 @@ diffuseColor.rgb = crowdColor;`);
     const width = host.clientWidth || 1;
     const height = host.clientHeight || 1;
     const aspect = width / height;
-    const distance = aspect < 1 ? 11.8 : 9.0;
-    camera.fov = 40;
+    const narrow = aspect < 1.0;
+    const distance = narrow ? 13.4 : 10.4;
+    camera.fov = narrow ? 46 : 43;
     camera.updateProjectionMatrix();
-    camera.position.set(0, aspect < 1 ? 5.2 : 4.0, distance);
-    controls.target.set(0, 0.95, -0.9);
+    camera.position.set(0, narrow ? 4.9 : 4.2, distance);
+    controls.target.set(0, narrow ? 1.6 : 1.55, -1.6);
     controls.minDistance = 3;
-    controls.maxDistance = 18;
-    controls.minPolarAngle = 0.28;
+    controls.maxDistance = 21;
+    controls.minPolarAngle = 0.24;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.enabled = true;
     controls.autoRotate = false;
@@ -2200,7 +3382,6 @@ diffuseColor.rgb = crowdColor;`);
 
   function applyLightingForMode(): void {
     if (mode === 'atelier') {
-      const dark = atelierBackground === 'midnight' && !atelierPhotoMode;
       const presets: Record<LightingPreset, { key: string; keyI: number; keyPos: [number, number, number]; fill: string; fillI: number; rim: string; rimI: number; hemi: number; exposure: number; env: number }> = {
         softbox: { key: '#fff3e1', keyI: 3.05, keyPos: [-3.8, 5.2, 3.9], fill: '#e3edff', fillI: 0.52, rim: '#ffdcb4', rimI: 1.6, hemi: 0.52, exposure: 1.02, env: 0.35 },
         golden: { key: '#ffcf94', keyI: 3.0, keyPos: [-4.2, 5.0, 4.4], fill: '#e8b9a3', fillI: 0.55, rim: '#ffc27e', rimI: 2.1, hemi: 0.66, exposure: 1.05, env: 0.4 },
@@ -2208,33 +3389,76 @@ diffuseColor.rgb = crowdColor;`);
         cool: { key: '#e5efff', keyI: 2.35, keyPos: [-3.2, 5.8, 5.0], fill: '#aac9ff', fillI: 1.15, rim: '#cfe4ff', rimI: 1.65, hemi: 0.78, exposure: 1.0, env: 0.45 },
       };
       const p = presets[atelierLighting];
-      hemiLight.color.set(p.key); hemiLight.groundColor.set(dark ? '#36322d' : '#8c8173'); hemiLight.intensity = p.hemi * (dark ? 0.8 : 1);
-      applyKeyLight(p.key, p.keyI, p.keyPos);
-      fillLight.color.set(p.fill); fillLight.intensity = p.fillI;
-      rimLight.color.set(p.rim); rimLight.intensity = p.rimI;
-      studioFill.color.set(p.key); studioFill.intensity = dark ? 0.22 : 0.32;
-      renderer.toneMappingExposure = p.exposure;
-      scene.environmentIntensity = p.env;
-      scene.background = atelierPhotoMode ? new THREE.Color('#e9e5de') : atelierBackgroundColor(atelierBackground);
-      backdropMaterial.color.set(dark ? '#b7b2a8' : '#ffffff');
+      if (atelierPhotoMode) {
+        // Clean cyclorama studio
+        const dark = atelierBackground === 'midnight';
+        hemiLight.color.set(p.key); hemiLight.groundColor.set(dark ? '#36322d' : '#8c8173'); hemiLight.intensity = p.hemi * (dark ? 0.8 : 1);
+        applyKeyLight(p.key, p.keyI, p.keyPos);
+        fillLight.color.set(p.fill); fillLight.intensity = p.fillI;
+        rimLight.color.set(p.rim); rimLight.intensity = p.rimI;
+        studioFill.color.set(p.key); studioFill.intensity = dark ? 0.22 : 0.32;
+        renderer.toneMappingExposure = p.exposure;
+        scene.environment = envTexture;
+        scene.environmentIntensity = p.env;
+        const studioFog = scene.fog as THREE.FogExp2 | null;
+        if (studioFog) studioFog.density = 0;
+        scene.background = new THREE.Color('#e9e5de');
+        backdropMaterial.color.set('#ffffff');
+      } else {
+        // Open-air palace courtyard studio: lighting preset drives key/fill/rim, background preset drives the sky
+        const env = ATELIER_SKY_PRESETS[atelierBackground];
+        hemiLight.color.set(env.hemiColor ?? p.key);
+        hemiLight.groundColor.set(env.hemiGround);
+        hemiLight.intensity = p.hemi * env.hemiScale;
+        applyKeyLight(p.key, p.keyI * env.keyScale, p.keyPos);
+        fillLight.color.set(p.fill); fillLight.intensity = p.fillI * 0.6;
+        rimLight.color.set(p.rim); rimLight.intensity = p.rimI * 0.75;
+        studioFill.color.set(p.key); studioFill.intensity = 0.1;
+        renderer.toneMappingExposure = p.exposure * env.exposureScale;
+        scene.environment = atelierSkyEnv ? atelierSkyEnv.texture : envTexture;
+        scene.environmentIntensity = 0.2 * env.envScale;
+        const gardenFog = scene.fog as THREE.FogExp2 | null;
+        if (gardenFog) {
+          gardenFog.color.set(env.fog);
+          gardenFog.density = env.fogDensity;
+        }
+        scene.background = new THREE.Color(env.background);
+        skyDomes.atelier?.setPalette(env.palette, env.cloudCover);
+        backdropMaterial.color.set('#ffffff');
+      }
     } else if (mode === 'boutique') {
-      hemiLight.color.set('#fff7ea'); hemiLight.groundColor.set('#8a7f71'); hemiLight.intensity = 1.02;
-      applyKeyLight('#fff1dc', 2.25, [-3.6, 7.2, 5.8]);
-      fillLight.color.set('#e4edff'); fillLight.intensity = 0.9;
-      rimLight.color.set('#ffe2bc'); rimLight.intensity = 1.1;
-      studioFill.intensity = 0.25;
-      renderer.toneMappingExposure = 1.02;
-      scene.environmentIntensity = 0.45;
-      scene.background = new THREE.Color('#e6e1d8');
+      // Golden hour on the palace terrace boutique: warm low sun, cool sky fill, lantern bounce
+      hemiLight.color.set('#ffe4ca'); hemiLight.groundColor.set('#76644f'); hemiLight.intensity = 0.95;
+      applyKeyLight('#ffd6a8', 2.5, [-3.4, 7.0, 5.6]);
+      fillLight.color.set('#aebbe4'); fillLight.intensity = 0.8;
+      rimLight.color.set('#ffc994'); rimLight.intensity = 1.2;
+      studioFill.color.set('#ffdcb4'); studioFill.intensity = 0.38;
+      renderer.toneMappingExposure = 0.98;
+      scene.environment = runwaySkyEnv ? runwaySkyEnv.texture : envTexture;
+      scene.environmentIntensity = 0.42;
+      scene.background = new THREE.Color('#e2a172');
+      const boutiqueFog = scene.fog as THREE.FogExp2 | null;
+      if (boutiqueFog) {
+        boutiqueFog.color.set('#e3a578');
+        boutiqueFog.density = 0.0055;
+      }
+      boutiqueSky?.setPalette(SKY_PALETTES.golden, 0.42);
     } else {
-      hemiLight.color.set('#8e9ab8'); hemiLight.groundColor.set('#0c0e14'); hemiLight.intensity = 0.4;
-      applyKeyLight('#d6dff2', 0.5, [-2.6, 6.4, 3.4]);
-      fillLight.color.set('#6d7ca8'); fillLight.intensity = 0.32;
-      rimLight.color.set('#ffd9a8'); rimLight.intensity = 0.65;
-      studioFill.intensity = 0.05;
-      renderer.toneMappingExposure = 0.88;
-      scene.environmentIntensity = 0.24;
-      scene.background = new THREE.Color('#07090d');
+      // Golden hour in the palace garden: low warm sun, cool sky fill, warm lantern bounce.
+      hemiLight.color.set('#ffcaa0'); hemiLight.groundColor.set('#4b3a33'); hemiLight.intensity = 0.42;
+      applyKeyLight('#ffb26a', 1.0, [RUNWAY_SUN_POSITION.x, RUNWAY_SUN_POSITION.y, RUNWAY_SUN_POSITION.z]);
+      fillLight.color.set('#7e92c8'); fillLight.intensity = 0.28;
+      rimLight.color.set('#ffcf98'); rimLight.intensity = 0.6;
+      studioFill.color.set('#ffd9b0'); studioFill.intensity = 0.04;
+      renderer.toneMappingExposure = 0.78;
+      scene.environment = runwaySkyEnv ? runwaySkyEnv.texture : envTexture;
+      scene.environmentIntensity = 0.44;
+      scene.background = new THREE.Color('#e2a172');
+      const runwayFog = scene.fog as THREE.FogExp2 | null;
+      if (runwayFog) {
+        runwayFog.color.set('#e3a578');
+        runwayFog.density = 0.008;
+      }
     }
   }
 
@@ -2245,6 +3469,8 @@ diffuseColor.rgb = crowdColor;`);
     atelierGroup.visible = mode === 'atelier';
     boutiqueGroup.visible = mode === 'boutique';
     runwayGroup.visible = mode === 'runway';
+    syncAtelierSetVisibility();
+    applyStageForMode(mode);
     controls.enabled = true;
     controls.autoRotate = false;
     userInteracted = false;
@@ -2332,9 +3558,10 @@ diffuseColor.rgb = crowdColor;`);
         (keyLight.shadow as { map?: THREE.WebGLRenderTarget | null }).map = null;
       }
     }
-    if (runwayReflector) {
-      const reflectionSize = qualityPreset === 'high' ? 1024 : qualityPreset === 'low' ? 512 : 768;
-      const target = runwayReflector.getRenderTarget();
+    const reflectionSize = qualityPreset === 'high' ? 1024 : qualityPreset === 'low' ? 512 : 640;
+    for (const reflector of [runwayReflector, atelierReflector, boutiqueReflector]) {
+      if (!reflector) continue;
+      const target = reflector.getRenderTarget();
       if (target.width !== reflectionSize) target.setSize(reflectionSize, reflectionSize);
     }
   }
@@ -2363,13 +3590,21 @@ diffuseColor.rgb = crowdColor;`);
   function updateShoppers(delta: number, elapsed: number): void {
     boutiqueShoppers.forEach((shopper, index) => {
       if (!shopper.root.visible) return;
-      const phase = elapsed * (0.16 + index * 0.012) + index * 1.7;
+      const phaseRate = 0.16 + index * 0.012;
+      const phase = elapsed * phaseRate + index * 1.7;
       const radiusX = 2.7 + (index % 2) * 0.65;
       const radiusZ = 2.0 + (index % 3) * 0.3;
       const x = Math.sin(phase) * radiusX + (index % 2 === 0 ? -0.6 : 0.9);
       const z = 2.05 + Math.cos(phase) * radiusZ;
       shopper.root.position.set(x, 0, z);
       shopper.root.rotation.y = Math.atan2(Math.cos(phase) * radiusX, -Math.sin(phase) * radiusZ);
+      // Match the walk clip's cadence to the shopper's actual ground speed (0.90 m/s natural gait).
+      if (shopper.clip === 'walk') {
+        const speed = phaseRate * Math.hypot(Math.cos(phase) * radiusX, Math.sin(phase) * radiusZ);
+        shopper.mixer.timeScale = THREE.MathUtils.clamp(speed / 0.9, 0.35, 1.2);
+      } else {
+        shopper.mixer.timeScale = 1;
+      }
       shopper.update(delta);
     });
   }
@@ -2390,9 +3625,11 @@ diffuseColor.rgb = crowdColor;`);
     lastRenderTime = now;
     residentTime += delta;
     crowdTime.value = residentTime;
+    fxTime.value = residentTime;
     if (mode === 'atelier') {
       stepAtelierWalk(delta);
       atelierCharacter?.update(delta);
+      for (const guest of atelierSpectators) guest.update(delta);
       controls.update();
     } else if (mode === 'boutique') {
       updateShoppers(delta, residentTime);
@@ -2401,9 +3638,48 @@ diffuseColor.rgb = crowdColor;`);
     } else {
       updateRunway(delta);
     }
-    if (mode === 'runway') {
-      if (rippleSimulation) rippleSimulation.update(delta, true);
+    // Shared garden runtime for the active stage: ripples, water time, koi, sky dome, particles
+    if (rippleSimulation) rippleSimulation.update(delta, true);
+    const activeSky = skyDomes[mode];
+    if (activeSky) activeSky.mesh.position.copy(camera.position);
+    koiSchools[mode]?.update(residentTime);
+    const particlePixelHeight = renderer.domElement.height || 800;
+    for (const system of particleSystems) {
+      const uniform = (system.material as THREE.ShaderMaterial).uniforms.uPixelHeight;
+      if (uniform) uniform.value = particlePixelHeight;
+    }
+    if (mode === 'atelier') {
+      if (atelierWaterMaterial) atelierWaterMaterial.uniforms.uTime.value = residentTime;
+      ambientRippleTimer -= delta;
+      if (ambientRippleTimer <= 0 && rippleSimulation) {
+        ambientRippleTimer = 0.24 + runwayRandom() * 0.3;
+        const angle = runwayRandom() * Math.PI * 2;
+        const radius = 3.15 + runwayRandom() * 0.85;
+        const wx = Math.cos(angle) * radius;
+        const wz = Math.sin(angle) * radius;
+        const u = (wx / ATELIER_MOAT_OUTER + 1) / 2;
+        const v = (-wz / ATELIER_MOAT_OUTER + 1) / 2;
+        rippleSimulation.drop(u, v, 0.24 + runwayRandom() * 0.2, 1.8);
+      }
+    } else if (mode === 'boutique') {
+      if (boutiqueWaterMaterial) boutiqueWaterMaterial.uniforms.uTime.value = residentTime;
+      // Ripples where the palace spouts pour into the koi pond
+      waterfallDropTimer -= delta;
+      if (waterfallDropTimer <= 0 && rippleSimulation) {
+        waterfallDropTimer = 0.055 + runwayRandom() * 0.05;
+        const side = runwayRandom() < 0.5 ? -1 : 1;
+        const u = 0.5 + side * 0.186 + (runwayRandom() - 0.5) * 0.06;
+        const v = 0.865 + runwayRandom() * 0.07;
+        rippleSimulation.drop(u, v, 0.4 + runwayRandom() * 0.3, 2.3);
+      }
+    } else {
       if (waterMaterial) waterMaterial.uniforms.uTime.value = residentTime;
+      // Churning ripples where the two palace spouts pour into the koi rills
+      waterfallDropTimer -= delta;
+      if (waterfallDropTimer <= 0 && rippleSimulation) {
+        waterfallDropTimer = 0.045 + runwayRandom() * 0.05;
+        rippleSimulation.drop(0.22 + runwayRandom() * 0.56, 0.955 + runwayRandom() * 0.025, 0.42 + runwayRandom() * 0.3, 2.5);
+      }
       for (const smoke of smokeVolumes) {
         smoke.material.uniforms.uTime.value = residentTime;
         smoke.mesh.updateMatrixWorld();
@@ -2412,18 +3688,20 @@ diffuseColor.rgb = crowdColor;`);
       }
     }
     cascadedShadows?.sync();
-    const useRunwayPost = runwayPostFX !== null && mode === 'runway' && !batterySaving && qualityPreset !== 'low';
-    if (useRunwayPost && runwayPostFX) {
-      const godRamp = runwayShowTime < 1.6 ? 0.26 + 0.28 * (runwayShowTime / 1.6) : 0.54;
+    const useStagePost = runwayPostFX !== null && !batterySaving && qualityPreset !== 'low';
+    if (useStagePost && runwayPostFX) {
+      const config = stagePostConfigs[mode];
+      const godStrength = mode === 'runway' && runwayShowTime < 1.6 ? 0.32 + 0.18 * (runwayShowTime / 1.6) : config.god;
       runwayPostFX.render({
         delta,
         time: residentTime,
-        heat: 0.66,
-        god: godRamp,
-        blur: 0.9,
-        godAnchors: runwayGodAnchors,
+        heat: config.heat,
+        god: godStrength,
+        blur: config.blur,
+        godAnchors: config.godAnchors,
       });
     } else {
+      for (const material of waterMaterials) material.uniforms.uHasRefraction.value = 0;
       renderer.render(scene, camera);
     }
     statFrames++;
@@ -2510,6 +3788,8 @@ diffuseColor.rgb = crowdColor;`);
   csmify(scene);
   boutiqueGroup.visible = false;
   runwayGroup.visible = false;
+  syncAtelierSetVisibility();
+  applyStageForMode(mode);
 
   const api: FashionScene = {
     get mode() { return mode; },
@@ -2618,15 +3898,24 @@ diffuseColor.rgb = crowdColor;`);
       runwayPostFX?.dispose();
       runwayPostFX = null;
       disposeRunwayModels();
+      for (const school of Object.values(koiSchools)) school?.dispose();
+      for (const dome of Object.values(skyDomes)) dome?.dispose();
+      runwaySkyEnv?.dispose();
+      atelierSkyEnv?.dispose();
       for (const shopper of boutiqueShoppers) shopper.dispose();
       boutiqueShoppers.length = 0;
+      for (const guest of atelierSpectators) guest.dispose();
+      atelierSpectators.length = 0;
       clearBoutiqueDisplay();
       cascadedShadows?.dispose();
       cascadedShadows = null;
       runwayReflector?.dispose();
       runwayReflector = null;
+      atelierReflector?.dispose();
+      atelierReflector = null;
+      boutiqueReflector?.dispose();
+      boutiqueReflector = null;
       rippleSimulation?.texture.dispose();
-      rippleSimulation = null;
       runwayScans?.marble.dispose();
       runwayScans?.metal.dispose();
       runwayScans?.granite.dispose();

@@ -14,15 +14,18 @@
 - `src/garments-core.ts` — tailored garment blocks: `addTorso`, `addSleeves`, `addBottoms`, `addSkirt`, drapes, pockets, plackets, buttons/zippers, belts, embroidery, logos and shared caches.
 - `src/garments.ts` — 16 builders covering 18 garment categories with layered tailoring details; preserves `BuiltGarment`, `buildGarment`, `attachGarmentParts`, `detachGarment`, `buildStaticGarmentGroup`, `garmentBounds`, `geometryFingerprint`, `designPriceSuggestion`.
 - `src/fabrics.ts` — PBR fabric materials, 512 px procedural albedo/weave textures, normal maps and logo material.
-- `src/scene.ts` — atelier/boutique/runway 3D scenes, 360° studio cyclorama, PMREM studio environment, portrait/close-up cameras, photoscanned runway with planar `Reflector`, mirror-pool water rills, smoke volumes, planters, single-draw-call shader-animated audience, photographer pit/backstage, cinematic camera, arrow-key model walk, thumbnail renderer (uses non-CSM clones), adaptive quality/context recovery, composer render switch.
-- `src/effects.ts` — WebGL2 effects toolkit: material-hook pipeline, `CascadedShadows` (three-cascade CSM via `three/addons/csm`), clearcoat flake shader, steep parallax occlusion mapping, planar reflection hook, `RippleSimulation` + water shader, volumetric smoke raymarch, leaf translucency/foliage cards, `RunwayPostFX` composer (velocity mask per-object motion blur, heat haze, god rays).
+- `src/scene.ts` — atelier/boutique/runway 3D scenes sharing the palace-garden world (palace-garden runway courtyard with backstage doorway; open-air palace courtyard atelier with koi moat and cyclorama photo mode; golden-hour palace terrace boutique with koi pond), shared scanned/procedural materials, PMREM environments, portrait/close-up cameras, planar `Reflector` per mode, water/koi/caustics, blossoms/cliffs/waterfalls/particles, single-draw-call audience, cinematic camera, arrow-key model walk, thumbnail renderer (uses non-CSM clones), adaptive quality/context recovery and the shared composer render switch (`stagePostConfigs`).
+- `src/effects.ts` — WebGL2 effects toolkit: material-hook pipeline, `CascadedShadows` (three-cascade CSM via `three/addons/csm`), PCSS soft shadows, clearcoat flake shader, steep parallax occlusion mapping, planar reflection hook, `RippleSimulation` + refractive flow-map water shader, volumetric smoke raymarch, leaf translucency/foliage cards, `RunwayPostFX` composer (GTAO, velocity mask per-object motion blur, heat haze, god rays, bloom) with `setStage` switching per scene mode.
+- `src/procedural.ts` — deterministic noise and procedural PBR texture sets (rock, bark, wood, roof tiles, moss, pebbles), alpha cards (blossom, grass, ivy, petals, mist, paper lantern, banner, koi) and flow-map generator.
+- `src/fx-nature.ts` — volumetric-cloud sky dome + PMREM sky environment with palette presets, wind sway/cloth wave hooks, GPU particle systems, flow-map waterfall material, caustics hook, raymarched SDF statue.
+- `src/garden.ts` — shape-grammar palace gate/colonnade/balustrade, SDF + displacement cliffs, space-colonization blossom grove, instanced grass, hanging ivy, banners, koi school (channel/ring modes).
 - `src/main.ts` — five-tab UI, compact mobile designer bottom sheets, camera view controls, save/load, service-worker registration.
 - `src/style.css` — desktop two-column layout plus mobile bottom-sheet layout at ≤960 px.
 - `public/models/facecap.glb`, `public/basis/` — bundled Three.js example face model (Face Cap) and KTX2 transcoder.
 - `public/textures/` — Poly Haven CC0 photoscanned PBR maps (`marble_01`, `metal_plate_02`, `granite_tile_02`; diff/nor_gl/rough/disp 1k JPGs) and attribution README used by the runway stage.
 - `test/*.ts` — 33 node:test suites.
-- `android/` — Capacitor 8.7.2 shell, versionName `0.5.0`, versionCode 7.
-- `docs/`, `artifacts/v0.5.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
+- `android/` — Capacitor 8.7.2 shell, versionName `0.6.0`, versionCode 8.
+- `docs/`, `artifacts/v0.6.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
 
 ## Invariants
 
@@ -36,8 +39,9 @@
 - The runway audience is one `InstancedMesh` with custom instanced attributes (`aSkin/aHair/aOutfit/aAnim/aBody`) consumed by the shader patch; keep those attribute names aligned with `scene.ts`.
 - All built-in lit materials (`MeshStandardMaterial`/`MeshPhysicalMaterial`) in the main scene must go through `cascadedShadows.applyTo(root)` (`csmify`) whenever characters or garment groups are created, otherwise they would see the CSM cascade lights without the CSM shader branch. Thumbnails run in a separate renderer without CSM and rely on `getNonCSMClone`.
 - Material shader patches must be registered with `addShaderHook` (never by overwriting `onBeforeCompile` on a material already in the pipeline); CSM composition is handled by `CascadedShadows.enable`.
-- Layer convention on the runway: layer 0 = reflected scene (models, audience, portal, LED), layer 1 = reflection receivers and overlays excluded from the `Reflector` pass (marble deck, water rills, volumetric smoke). The main camera enables layer 1.
-- v0.5 effects (CSM, `Reflector`, ripple simulation, composer post FX, photoscanned textures) are WebGL2-only; WebGPU keeps the direct render path. Do not remove the `webglRenderer` guards.
+- Layer convention: layer 0 = reflected/refracted scene (models, palace, dais, koi, guests), layer 1 = reflection receivers and overlays excluded from `Reflector` and refraction passes (marble floors/decks, water surfaces, sky dome, cliffs, groves, grass, ivy, waterfall sheets, particles). The main camera enables layer 1; each mode swaps the active `Reflector`, water material and `gtaoHidden` list through `RunwayPostFX.setStage`.
+- Gait invariant: `applyFootIK` lowers `rig.position.y` by a per-clip crouch so foot-IK targets stay reachable and knees bend; `clipTime` advances with `mixer.timeScale`; move speeds must match the clip's natural stride (walk 0.9 m/s, runway 1.123 m/s) or feet will slide.
+- v0.5–v0.6 effects (CSM/PCSS, `Reflector`, ripple simulation, refraction, composer post FX, sky dome/clouds, procedural garden) are WebGL2-only; WebGPU keeps the direct render path. Do not remove the `webglRenderer` guards.
 
 ## Verification
 

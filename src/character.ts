@@ -340,21 +340,21 @@ function buildClips(frame: BodyFrame): ClipSet {
     scalarTrack('bodyOffset', 'position[x]', idleDur, 12, (p) => 0.006 * sin(p, 0.5)),
   ]));
 
-  // Natural in-place walk (foot IK drives planted contact)
-  const walkDur = 1.15;
+  // Natural in-place walk (foot IK drives planted contact; cadence-matched to 0.90 m/s)
+  const walkDur = 1.11;
   clips.set('walk', new THREE.AnimationClip('walk', walkDur, [
-    rotationTrack('pelvis', walkDur, 12, (p) => [0, 0.045 * sin(p), 0.018 * sin(p, 0.5)]),
-    rotationTrack('spine', walkDur, 12, (p) => [0.012, -0.025 * sin(p), -0.012 * sin(p, 0.5)]),
-    rotationTrack('chest', walkDur, 12, (p) => [0.018, -0.04 * sin(p), -0.008 * sin(p, 0.5)]),
-    rotationTrack('head', walkDur, 12, (p) => [-0.018, 0.02 * sin(p), 0]),
-    rotationTrack('shoulderL', walkDur, 12, (p) => [0.18 * sin(p), 0, -0.09]),
-    rotationTrack('shoulderR', walkDur, 12, (p) => [-0.18 * sin(p), 0, 0.09]),
-    rotationTrack('elbowL', walkDur, 12, (p) => [-0.16 - 0.1 * Math.max(0, -sin(p)), 0, 0]),
-    rotationTrack('elbowR', walkDur, 12, (p) => [-0.16 - 0.1 * Math.max(0, sin(p)), 0, 0]),
-    rotationTrack('ankleL', walkDur, 12, (p) => [-0.14 * sin(p, 0.5), 0, 0]),
-    rotationTrack('ankleR', walkDur, 12, (p) => [0.14 * sin(p, 0.5), 0, 0]),
-    scalarTrack('bodyOffset', 'position[y]', walkDur, 12, (p) => 0.007 * Math.abs(sin(p, 0.2))),
-    scalarTrack('bodyOffset', 'position[x]', walkDur, 12, (p) => 0.008 * sin(p, 0.2)),
+    rotationTrack('pelvis', walkDur, 12, (p) => [0.012, 0.06 * sin(p), 0.026 * sin(p, 0.5)]),
+    rotationTrack('spine', walkDur, 12, (p) => [0.012, -0.03 * sin(p), -0.016 * sin(p, 0.5)]),
+    rotationTrack('chest', walkDur, 12, (p) => [0.018, -0.052 * sin(p), -0.01 * sin(p, 0.5)]),
+    rotationTrack('head', walkDur, 12, (p) => [-0.02, 0.024 * sin(p), 0.004 * sin(p, 0.5)]),
+    rotationTrack('shoulderL', walkDur, 12, (p) => [0.22 * sin(p), 0, -0.1]),
+    rotationTrack('shoulderR', walkDur, 12, (p) => [-0.22 * sin(p), 0, 0.1]),
+    rotationTrack('elbowL', walkDur, 12, (p) => [-0.2 - 0.14 * Math.max(0, -sin(p)), 0, 0.01]),
+    rotationTrack('elbowR', walkDur, 12, (p) => [-0.2 - 0.14 * Math.max(0, sin(p)), 0, -0.01]),
+    rotationTrack('ankleL', walkDur, 12, () => [0, 0, 0]),
+    rotationTrack('ankleR', walkDur, 12, () => [0, 0, 0]),
+    scalarTrack('bodyOffset', 'position[y]', walkDur, 12, (p) => 0.009 * Math.abs(sin(p, 0.2))),
+    scalarTrack('bodyOffset', 'position[x]', walkDur, 12, (p) => 0.012 * sin(p, 0.2)),
   ]));
 
   // Dynamic run
@@ -2240,42 +2240,67 @@ export function createCharacter(
     return new THREE.Vector3(x * (frame.shoulderHalf + 0.42), frame.shoulderY - 0.22, -0.18);
   }
 
+  const FOOT_AXIS_X = new THREE.Vector3(1, 0, 0);
+  const footPitchQuat = new THREE.Quaternion();
+  const footDesiredQuat = new THREE.Quaternion();
+  const footParentQuat = new THREE.Quaternion();
+  const footRootQuat = new THREE.Quaternion();
+
   function applyFootIK(): void {
     let stride = 0;
     let lift = 0;
     let duration = 1;
-    let stance = 0.62;
-    let cross = 0.85;
+    let stance = 0.6;
+    let cross = 0.82;
+    let crouch = 0;
     let active = true;
-    if (currentClip === 'runway') { stride = 0.34; lift = 0.06; duration = 0.95; stance = 0.62; cross = 0.78; }
-    else if (currentClip === 'walk') { stride = 0.18; lift = 0.045; duration = 1.15; stance = 0.62; cross = 0.84; }
-    else if (currentClip === 'run') { stride = 0.42; lift = 0.12; duration = 0.72; stance = 0.4; cross = 0.68; }
-    else if (currentClip === 'idle') { stride = 0; lift = 0; duration = 1; stance = 0.62; cross = 0.86; }
+    if (currentClip === 'runway') { stride = 0.32; lift = 0.07; duration = 0.95; stance = 0.6; cross = 0.78; crouch = 0.065; }
+    else if (currentClip === 'walk') { stride = 0.3; lift = 0.09; duration = 1.11; stance = 0.6; cross = 0.82; crouch = 0.065; }
+    else if (currentClip === 'run') { stride = 0.38; lift = 0.15; duration = 0.72; stance = 0.4; cross = 0.68; crouch = 0.11; }
+    else if (currentClip === 'idle') { stride = 0; lift = 0; duration = 1; stance = 0.6; cross = 0.86; crouch = 0.012; }
     else active = false;
     if (!active) return;
-    const cycle = ((clipTime % duration) + duration) % duration / duration;
+    // The rest-pose legs are fully extended, so the hips drop slightly to give the knees bend slack.
+    if (crouch > 0) rig.position.y -= crouch;
+    const cycle = (((clipTime % duration) + duration) % duration) / duration;
+    root.getWorldQuaternion(footRootQuat);
     for (const side of ['L', 'R'] as const) {
       const sign = side === 'R' ? 1 : -1;
       let zLocal = 0;
       let footLift = 0;
+      let footPitch = 0;
       if (stride > 0) {
         const phase = (cycle + (side === 'L' ? 0 : 0.5)) % 1;
         if (phase < stance) {
           const s = phase / stance;
+          // Stance: planted foot travels backwards under the body, heel strike rolls flat then lifts at toe-off.
           zLocal = stride * (1 - 2 * s);
-          footLift = 0;
+          footPitch = -0.16 * (1 - smooth(s, 0, 0.2)) + 0.3 * smooth(s, 0.74, 1);
+          footLift = lift * (0.12 * (1 - smooth(s, 0, 0.16)) + 0.55 * smooth(s, 0.78, 1));
         } else {
           const s = (phase - stance) / (1 - stance);
           const eased = s * s * (3 - 2 * s);
+          // Swing: foot arcs forward, toes hang then lift for the next heel strike.
           zLocal = stride * (-1 + 2 * eased);
-          footLift = lift * Math.sin(Math.PI * s);
+          footLift = lift * Math.sin(Math.PI * Math.min(1, s * 1.06));
+          footPitch = 0.3 * (1 - smooth(s, 0, 0.55)) - 0.16 * smooth(s, 0.55, 1);
         }
       }
       const xLocal = sign * frame.hipJointX * cross;
-      const localTarget = new THREE.Vector3(xLocal, frame.ankleY + footLift, zLocal + 0.005);
+      const localTarget = new THREE.Vector3(xLocal, frame.ankleY + footLift, zLocal + 0.004);
       const targetWorld = root.localToWorld(localTarget.clone());
-      const poleWorld = root.localToWorld(new THREE.Vector3(xLocal * 1.15, frame.kneeY + 0.2, 1.1));
+      const poleWorld = root.localToWorld(new THREE.Vector3(xLocal * 1.08, frame.kneeY + 0.24, 1.05));
       solveLeg(side, targetWorld, poleWorld, ikBlend);
+      // Keep the sole flat on the ground (with heel-strike/toe-off roll) no matter how the knee bends.
+      const ankle = joints[`ankle${side}`];
+      const parent = ankle.parent;
+      if (parent) {
+        parent.getWorldQuaternion(footParentQuat);
+        footPitchQuat.setFromAxisAngle(FOOT_AXIS_X, footPitch * ikBlend);
+        footDesiredQuat.copy(footRootQuat).multiply(footPitchQuat);
+        ankle.quaternion.copy(footParentQuat.invert().multiply(footDesiredQuat));
+        ankle.updateMatrixWorld(true);
+      }
     }
   }
 
@@ -2392,7 +2417,7 @@ export function createCharacter(
   function update(delta: number): void {
     const dt = Math.min(0.05, Math.max(0.001, delta));
     clock += dt;
-    clipTime += dt;
+    clipTime += dt * Math.max(0, mixer.timeScale);
     ikBlend = Math.min(1, ikBlend + dt / 0.22);
     mixer.update(dt);
     applyClipIK();

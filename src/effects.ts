@@ -4,7 +4,90 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/** Shared animation clock for shader hooks (wind sway, banners, foliage). */
+export const fxTime = { value: 0 };
+
+// ---------------------------------------------------------------------------
+// PCSS soft shadows (contact-hardening percentage-closer soft shadows)
+//
+// Three's directional shadow lookup is patched once at module load so every
+// shadowed material (including the CSM cascade shaders) uses a blocker search
+// to estimate penumbra width, then filters with a Vogel-disk kernel. Contact
+// shadows stay crisp while shadows soften with distance.
+// ---------------------------------------------------------------------------
+
+let pcssInstalled = false;
+
+export function installSoftShadows(): void {
+  if (pcssInstalled) return;
+  pcssInstalled = true;
+  const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
+  const source = chunks.shadowmap_pars_fragment;
+  if (!source) return;
+  const pcfStart = source.indexOf('#if defined( SHADOWMAP_TYPE_PCF )');
+  const vsmStart = source.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )', pcfStart);
+  if (pcfStart < 0 || vsmStart < 0) return;
+  const replacement = `#if defined( SHADOWMAP_TYPE_PCF ) || defined( SHADOWMAP_TYPE_PCF_SOFT )
+
+			shadow = fxPCSS( shadowMap, shadowMapSize, shadowRadius, shadowCoord.xy, shadowCoord.z );
+
+		`;
+  let patched = source.slice(0, pcfStart) + replacement + source.slice(vsmStart);
+  const helper = `float fxPCSS( sampler2D shadowMap, vec2 shadowMapSize, float shadowRadius, vec2 uv, float receiverDepth ) {
+		vec2 texel = 1.0 / shadowMapSize;
+		float rotation = 6.2831853 * fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+		float cosR = cos( rotation );
+		float sinR = sin( rotation );
+		mat2 rot = mat2( cosR, -sinR, sinR, cosR );
+		float searchRadius = clamp( shadowRadius * 2.4, 2.0, 10.0 );
+		float blockers = 0.0;
+		float blockerSum = 0.0;
+		for ( int i = 0; i < 12; i ++ ) {
+			float fi = float( i ) + 0.5;
+			float radius = sqrt( fi / 12.0 );
+			float angle = fi * 2.39996323;
+			vec2 offset = rot * ( vec2( cos( angle ), sin( angle ) ) * radius ) * searchRadius * texel;
+			float depth = unpackRGBAToDepth( texture2D( shadowMap, uv + offset ) );
+			if ( depth < receiverDepth - 0.003 ) {
+				blockers += 1.0;
+				blockerSum += depth;
+			}
+		}
+		if ( blockers < 0.5 ) return 1.0;
+		float blockerDepth = blockerSum / blockers;
+		float penumbra = clamp( ( receiverDepth - blockerDepth - 0.002 ) * 28.0, 0.0, 1.0 );
+		float shadow = 1.0;
+		if ( penumbra < 0.03 ) {
+			shadow = texture2DCompare( shadowMap, uv, receiverDepth );
+		} else {
+			float filterRadius = mix( 1.25, 1.0 + shadowRadius * 2.2, penumbra );
+			float taps = 16.0;
+			shadow = 0.0;
+			for ( int i = 0; i < 16; i ++ ) {
+				float fi = float( i ) + 0.5;
+				float radius = sqrt( fi / taps ) * filterRadius;
+				float angle = fi * 2.39996323;
+				vec2 offset = rot * ( vec2( cos( angle ), sin( angle ) ) * radius ) * texel;
+				shadow += texture2DCompare( shadowMap, uv + offset, receiverDepth );
+			}
+			shadow /= taps;
+		}
+		return shadow;
+	}
+
+	float getShadow( sampler2D shadowMap`;
+  const getShadowAt = patched.indexOf('float getShadow( sampler2D shadowMap');
+  if (getShadowAt >= 0) {
+    patched = patched.slice(0, getShadowAt) + helper + patched.slice(getShadowAt + 'float getShadow( sampler2D shadowMap'.length);
+  }
+  chunks.shadowmap_pars_fragment = patched;
+}
+
+installSoftShadows();
 
 // ---------------------------------------------------------------------------
 // Material hook pipeline
@@ -781,6 +864,9 @@ export interface WaterMaterialOptions {
   color?: THREE.ColorRepresentation;
   tint?: THREE.ColorRepresentation;
   rippleStrength?: number;
+  refractionTexture?: THREE.Texture | null;
+  flowMap?: THREE.Texture | null;
+  foamColor?: THREE.ColorRepresentation;
 }
 
 export function createWaterMaterial(options: WaterMaterialOptions): THREE.ShaderMaterial {
@@ -795,6 +881,12 @@ export function createWaterMaterial(options: WaterMaterialOptions): THREE.Shader
       uColor: { value: new THREE.Color(options.color ?? '#06141b') },
       uTint: { value: new THREE.Color(options.tint ?? '#c9e7f1') },
       uTime: { value: 0 },
+      tRefraction: { value: options.refractionTexture ?? null as THREE.Texture | null },
+      uViewProjection: { value: new THREE.Matrix4() },
+      uHasRefraction: { value: 0 },
+      tFlowMap: { value: options.flowMap ?? null as THREE.Texture | null },
+      uHasFlow: { value: options.flowMap ? 1 : 0 },
+      uFoamColor: { value: new THREE.Color(options.foamColor ?? '#e9f4f2') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vFxWorldPos;
@@ -815,6 +907,12 @@ export function createWaterMaterial(options: WaterMaterialOptions): THREE.Shader
       uniform vec3 uColor;
       uniform vec3 uTint;
       uniform float uTime;
+      uniform sampler2D tRefraction;
+      uniform mat4 uViewProjection;
+      uniform float uHasRefraction;
+      uniform sampler2D tFlowMap;
+      uniform float uHasFlow;
+      uniform vec3 uFoamColor;
       varying vec3 vFxWorldPos;
       varying vec2 vUv;
 
@@ -832,10 +930,27 @@ export function createWaterMaterial(options: WaterMaterialOptions): THREE.Shader
         vec2 rippleNormal = ripple.gb * 2.0 - 1.0;
         float height = ripple.r;
         float t = uTime * 0.5;
+        vec2 flowDir = vec2( 0.0, -1.0 );
+        float flowSpeed = 0.0;
+        if ( uHasFlow > 0.5 ) {
+          vec2 fuv = vUv * vec2( 1.0, 3.0 );
+          vec4 flowSample = texture2D( tFlowMap, fuv );
+          flowDir = flowSample.rg * 2.0 - 1.0;
+          flowSpeed = flowSample.b;
+        }
         vec2 micro = vec2(
-          sin( vUv.y * 34.0 + t * 2.3 ) * 0.5 + sin( ( vUv.x * 1.8 + vUv.y ) * 22.0 - t * 1.5 ) * 0.5,
+          sin( vUv.y * 34.0 - t * 2.3 * ( 1.0 + flowSpeed ) ) * 0.5 + sin( ( vUv.x * 1.8 + vUv.y ) * 22.0 - t * 1.5 ) * 0.5,
           cos( vUv.x * 26.0 - t * 1.9 ) * 0.5 + sin( ( vUv.x * 2.2 - vUv.y ) * 19.0 + t * 1.2 ) * 0.5
         ) * 0.1;
+        // Streamlines advected along the flow map current (foam streaks + ripple drift)
+        float foam = 0.0;
+        if ( flowSpeed > 0.01 ) {
+          vec2 advect = flowDir * flowSpeed * uTime;
+          float streamA = fxWaterNoise( vec2( vUv.x * 11.0, vUv.y * 34.0 ) - advect * vec2( 7.0, 16.0 ) );
+          float streamB = fxWaterNoise( vec2( vUv.x * 21.0 + 4.0, vUv.y * 58.0 ) - advect * vec2( 12.0, 24.0 ) );
+          foam = smoothstep( 0.64, 0.92, streamA * 0.6 + streamB * 0.4 ) * flowSpeed;
+          micro += flowDir * flowSpeed * 0.25;
+        }
         vec2 normal = rippleNormal * 2.1 + micro;
         vec2 distort = normal * uRippleStrength;
 
@@ -844,16 +959,31 @@ export function createWaterMaterial(options: WaterMaterialOptions): THREE.Shader
         vec3 reflection = texture2D( tReflection, clamp( reflUv + distort, vec2( 0.002 ), vec2( 0.998 ) ) ).rgb;
 
         vec3 viewDir = normalize( cameraPosition - vFxWorldPos );
-        float fresnel = 0.18 + 0.82 * pow( 1.0 - clamp( viewDir.y, 0.0, 1.0 ), 2.4 );
-
+        float ndv = clamp( viewDir.y, 0.0, 1.0 );
         vec3 waterN = normalize( vec3( normal.x * 0.75, 1.0, normal.y * 0.75 ) );
         vec3 lightDir = normalize( vec3( 0.1, 0.92, -0.38 ) );
         vec3 halfV = normalize( lightDir + viewDir );
         float spec = pow( max( dot( waterN, halfV ), 0.0 ), 260.0 ) * 2.6 + pow( max( dot( waterN, halfV ), 0.0 ), 36.0 ) * 0.16;
         float crest = smoothstep( 0.56, 0.95, height ) * 0.1;
 
-        vec3 color = mix( uColor, reflection * uTint, clamp( fresnel * 0.95 + 0.2, 0.0, 1.0 ) );
-        color += reflection * 0.08;
+        vec3 color;
+        if ( uHasRefraction > 0.5 ) {
+          float fresnel = 0.055 + 0.945 * pow( 1.0 - ndv, 3.0 );
+          vec4 clip = uViewProjection * vec4( vFxWorldPos, 1.0 );
+          vec2 screenUv = clip.xy / max( clip.w, 0.0001 ) * 0.5 + 0.5;
+          vec2 refrUv = clamp( screenUv + normal * vec2( 0.045, 0.028 ), vec2( 0.002 ), vec2( 0.998 ) );
+          vec3 refracted = texture2D( tRefraction, refrUv ).rgb;
+          // Absorption: deeper colours win at grazing angles; clear view when looking down into the koi pool.
+          float clarity = clamp( ( 1.0 - fresnel ) * ( 0.58 + 0.52 * ndv ) + 0.07, 0.0, 1.0 );
+          vec3 waterBody = mix( uColor, refracted * vec3( 0.74, 0.94, 0.9 ) * uTint, clarity );
+          color = mix( waterBody, reflection * uTint, clamp( fresnel * 1.04, 0.0, 1.0 ) );
+          color += reflection * 0.04;
+        } else {
+          float fresnel = 0.18 + 0.82 * pow( 1.0 - ndv, 2.4 );
+          color = mix( uColor, reflection * uTint, clamp( fresnel * 0.95 + 0.2, 0.0, 1.0 ) );
+          color += reflection * 0.08;
+        }
+        color += uFoamColor * foam * 0.55;
         color += vec3( 1.0, 0.93, 0.8 ) * ( spec + crest );
         gl_FragColor = vec4( color, 1.0 );
       }
@@ -1288,8 +1418,8 @@ const CINEMATIC_SHADER = {
         speed = length( velocity );
       }
       vec3 color;
-      if ( speed > 0.0022 ) {
-        vec2 vel = velocity * min( 1.0, 0.018 / speed );
+      if ( speed > 0.0024 ) {
+        vec2 vel = velocity * min( 1.0, 0.01 / speed );
         vec3 accum = vec3( 0.0 );
         float weightSum = 0.0;
         for ( int i = 0; i < 12; i ++ ) {
@@ -1355,6 +1485,10 @@ export interface RunwayPostOptions {
   width: number;
   height: number;
   pixelRatio: number;
+  reflector?: THREE.Object3D | null;
+  waterMaterial?: THREE.ShaderMaterial | null;
+  gtaoHidden?: THREE.Object3D[];
+  refractionEnabled?: boolean;
 }
 
 export class RunwayPostFX {
@@ -1362,11 +1496,19 @@ export class RunwayPostFX {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly modelsRoot: THREE.Group;
+  private modelsRoot: THREE.Group | null;
   private readonly renderPass: RenderPass;
+  private readonly gtaoPass: GTAOPass;
   private readonly cinematicPass: ShaderPass;
+  private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
   private readonly velocityTarget: THREE.WebGLRenderTarget;
+  private readonly refractionTarget: THREE.WebGLRenderTarget | null;
+  private readonly refractionCamera = new THREE.PerspectiveCamera();
+  private reflector: THREE.Object3D | null;
+  private waterMaterial: THREE.ShaderMaterial | null;
+  private gtaoHidden: THREE.Object3D[];
+  private readonly refractionEnabled: boolean;
   private readonly maskScene = new THREE.Scene();
   private readonly maskCamera = new THREE.PerspectiveCamera();
   private readonly motionStates = new Map<THREE.Object3D, MotionState>();
@@ -1382,13 +1524,57 @@ export class RunwayPostFX {
     this.scene = options.scene;
     this.camera = options.camera;
     this.modelsRoot = options.modelsRoot;
+    this.reflector = options.reflector ?? null;
+    this.waterMaterial = options.waterMaterial ?? null;
+    this.gtaoHidden = options.gtaoHidden ?? [];
+    this.refractionEnabled = options.refractionEnabled ?? Boolean(options.waterMaterial);
     this.effectivePixelRatio = options.pixelRatio;
     this.composer = new EffectComposer(options.renderer);
     this.renderPass = new RenderPass(options.scene, options.camera);
     this.composer.addPass(this.renderPass);
+
+    // GTAO (ground-truth ambient occlusion) runs at 60% resolution and multiplies subtle contact
+    // occlusion into the HDR buffer before the cinematic pass.
+    this.gtaoPass = new GTAOPass(options.scene, options.camera, Math.max(2, Math.round(options.width * 0.6)), Math.max(2, Math.round(options.height * 0.6)));
+    this.gtaoPass.output = GTAOPass.OUTPUT.Default;
+    this.gtaoPass.blendIntensity = 0.48;
+    this.gtaoPass.updateGtaoMaterial({ radius: 0.32, distanceExponent: 1.2, thickness: 0.9, distanceFallOff: 1.0, scale: 1.0, samples: 8, screenSpaceRadius: false });
+    this.gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, radiusExponent: 2, samples: 8 });
+    {
+      const gtao = this.gtaoPass as unknown as {
+        setSize: (width: number, height: number) => void;
+        _renderOverride: (renderer: THREE.WebGLRenderer, overrideMaterial: THREE.Material, renderTarget: THREE.WebGLRenderTarget, clearColor?: number, clearAlpha?: number) => void;
+      };
+      const originalSetSize = gtao.setSize.bind(this.gtaoPass);
+      gtao.setSize = (width: number, height: number) => originalSetSize(Math.max(2, Math.round(width * 0.5)), Math.max(2, Math.round(height * 0.5)));
+      const originalOverride = gtao._renderOverride.bind(this.gtaoPass);
+      gtao._renderOverride = (renderer, overrideMaterial, renderTarget, clearColor, clearAlpha) => {
+        const hidden: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+        for (const object of this.gtaoHidden) {
+          if (!object) continue;
+          hidden.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+        if (this.reflector) {
+          hidden.push({ object: this.reflector, visible: this.reflector.visible });
+          this.reflector.visible = false;
+        }
+        try {
+          originalOverride(renderer, overrideMaterial, renderTarget, clearColor, clearAlpha);
+        } finally {
+          for (const entry of hidden) entry.object.visible = entry.visible;
+        }
+      };
+    }
+    this.composer.addPass(this.gtaoPass);
+
     this.cinematicPass = new ShaderPass(CINEMATIC_SHADER);
     this.cinematicPass.uniforms!.uGodPos.value = this.godPositions;
     this.composer.addPass(this.cinematicPass);
+
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(options.width, options.height), 0.19, 0.32, 1.25);
+    this.composer.addPass(this.bloomPass);
+
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
     const maskWidth = Math.max(2, Math.round(options.width * options.pixelRatio * 0.5));
@@ -1406,7 +1592,43 @@ export class RunwayPostFX {
     this.maskCamera.matrixAutoUpdate = false;
     this.maskCamera.matrixWorldAutoUpdate = false;
     this.maskScene.matrixWorldAutoUpdate = true;
+    if (this.refractionEnabled && this.waterMaterial) {
+      const refractionWidth = Math.max(2, Math.round(options.width * options.pixelRatio * 0.4));
+      const refractionHeight = Math.max(2, Math.round(options.height * options.pixelRatio * 0.4));
+      this.refractionTarget = new THREE.WebGLRenderTarget(refractionWidth, refractionHeight, {
+        type: THREE.HalfFloatType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      this.refractionTarget.texture.name = 'RunwayRefraction';
+      this.refractionTarget.texture.colorSpace = THREE.NoColorSpace;
+      this.refractionCamera.matrixAutoUpdate = false;
+      this.refractionCamera.matrixWorldAutoUpdate = false;
+    } else {
+      this.refractionTarget = null;
+    }
     this.setSize(options.width, options.height, options.pixelRatio);
+  }
+
+  /** Switch the reflector, water shader, hidden GTAO list and motion-blur model root for another stage. */
+  setStage(stage: {
+    modelsRoot: THREE.Group | null;
+    reflector: THREE.Object3D | null;
+    waterMaterial: THREE.ShaderMaterial | null;
+    gtaoHidden: THREE.Object3D[];
+  }): void {
+    const sameModels = this.modelsRoot === stage.modelsRoot;
+    this.modelsRoot = stage.modelsRoot;
+    this.reflector = stage.reflector;
+    this.waterMaterial = stage.waterMaterial;
+    this.gtaoHidden = stage.gtaoHidden;
+    if (this.refractionTarget && this.waterMaterial) {
+      const uniforms = this.waterMaterial.uniforms;
+      if (uniforms.tRefraction && this.refractionTarget.texture) uniforms.tRefraction.value = this.refractionTarget.texture;
+    }
+    if (!sameModels) this.resetMotion();
   }
 
   setSize(width: number, height: number, pixelRatio: number): void {
@@ -1419,8 +1641,47 @@ export class RunwayPostFX {
     const maskWidth = Math.max(2, Math.round(safeWidth * clampedRatio * 0.5));
     const maskHeight = Math.max(2, Math.round(safeHeight * clampedRatio * 0.5));
     this.velocityTarget.setSize(maskWidth, maskHeight);
+    if (this.refractionTarget) {
+      this.refractionTarget.setSize(
+        Math.max(2, Math.round(safeWidth * clampedRatio * 0.32)),
+        Math.max(2, Math.round(safeHeight * clampedRatio * 0.32)),
+      );
+    }
     this.cinematicPass.uniforms!.uAspect.value = safeWidth / safeHeight;
     this.cinematicPass.uniforms!.uResolution.value.set(maskWidth, maskHeight);
+  }
+
+  /** Render the scene from the main camera (layer 0 only) into the refraction buffer for the koi pools. */
+  private captureRefraction(): void {
+    const material = this.waterMaterial;
+    const target = this.refractionTarget;
+    if (!material || !target) return;
+    const camera = this.camera;
+    camera.updateMatrixWorld();
+    const cam = this.refractionCamera;
+    cam.projectionMatrix.copy(camera.projectionMatrix);
+    cam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    cam.matrixWorld.copy(camera.matrixWorld);
+    cam.matrixWorldInverse.copy(camera.matrixWorldInverse);
+    cam.layers.set(0);
+    const reflectorVisible = this.reflector ? this.reflector.visible : false;
+    if (this.reflector) this.reflector.visible = false;
+    const previousTarget = this.renderer.getRenderTarget();
+    const previousShadowAuto = this.renderer.shadowMap.autoUpdate;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.setRenderTarget(target);
+    this.renderer.clear(true, true, true);
+    this.renderer.render(this.scene, cam);
+    this.renderer.setRenderTarget(previousTarget);
+    this.renderer.shadowMap.autoUpdate = previousShadowAuto;
+    if (this.reflector && reflectorVisible) this.reflector.visible = true;
+    const uniforms = material.uniforms;
+    if (uniforms.tRefraction) uniforms.tRefraction.value = target.texture;
+    if (uniforms.uViewProjection) {
+      const uniform = uniforms.uViewProjection.value as THREE.Matrix4;
+      uniform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    }
+    if (uniforms.uHasRefraction) uniforms.uHasRefraction.value = 1;
   }
 
   resetMotion(): void {
@@ -1486,9 +1747,9 @@ varying vec2 vFxPrevUv;`,
       this.hasPreviousFrame = true;
     }
     const models = this.modelsRoot;
-    const hadParent = models.parent;
+    const hadParent = models?.parent ?? null;
     let renderedAny = false;
-    if (models.visible && models.children.length) {
+    if (models && models.visible && models.children.length) {
       // Make sure every model root has a motion state and world matrices are current.
       models.updateMatrixWorld(true);
       const entries: Array<{
@@ -1564,6 +1825,7 @@ varying vec2 vFxPrevUv;`,
 
   render(frame: RunwayPostFrame): void {
     this.renderVelocityMask();
+    this.captureRefraction();
     this.camera.updateMatrixWorld();
     const uniforms = this.cinematicPass.uniforms!;
     uniforms.uTime.value = frame.time;
@@ -1594,6 +1856,9 @@ varying vec2 vFxPrevUv;`,
   dispose(): void {
     this.resetMotion();
     this.velocityTarget.dispose();
+    this.refractionTarget?.dispose();
+    this.bloomPass.dispose();
+    this.gtaoPass.dispose?.();
     this.outputPass.dispose();
     this.cinematicPass.dispose();
     this.renderPass.dispose();

@@ -2,6 +2,21 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — 2026-12-26
+
+### Added
+
+- Procedural garden toolkit: `src/procedural.ts` (deterministic noise, PBR rock/bark/wood/roof-tile/moss/pebble texture sets, blossom/grass/ivy/petal/mist/lantern/banner/koi cards, flow-map generator), `src/fx-nature.ts` (volumetric-cloud sky dome with palette presets and PMREM environment, wind sway and cloth wave hooks, GPU particle systems for petals/mist/embers, flow-map waterfall shader, caustics hook, SDF guardian lion statue) and `src/garden.ts` (shape-grammar palace gate/cloister, marble balustrade, SDF + displacement cliffs, space-colonization blossom grove, instanced grass, hanging ivy, banners, koi school with channel and ring modes).
+- Runway rebuilt as a palace-garden courtyard: photoscanned paving and moss valley floor, reflective marble deck, koi rills with pebble/caustics floors, flow-mapped water, sunset sky with volumetric clouds, cliffs with waterfalls and mist, blossom grove, petals/embers and SDF guardians; backstage wall now has a real doorway with open wooden doors and tunnel that models emerge from and vanish into.
+- Atelier rebuilt as an open-air palace courtyard studio: marble dais with gold inlays inside a refractive koi moat, shape-grammar palace/cloister, lanterns, banners, ivy, SDF lions, blossom grove, cliff waterfalls and mist, grass, petals/embers, studio guests; clean cyclorama studio retained for Product photography mode; background presets recolour garden sky, fog and lighting.
+- Boutique rebuilt as a golden-hour palace terrace boutique: reflective marble floor, marble balustrade, flush koi pond with flow-mapped spouts, caustics, ripples, refraction and koi, palace gate with PRAHA plaque, SDF lion plinths, blossom grove, cliffs and cloud sky; racks moved to colonnades, marbles/gold/wood furniture, marble planters with alpha-masked foliage.
+- `src/effects.ts`: PCSS soft-shadow shader patch, water shader refraction and flow-map foam, GTAO pass, UnrealBloomPass, shared composer stage switching (`RunwayPostFX.setStage`) across all three modes, refraction capture pass and half-float targets.
+- `src/character.ts` / `src/scene.ts`: rebuilt walk gait — hip crouch slack for reachable foot IK, world-space heel-strike/toe-off foot roll and ankle lock, IK clip time follows `mixer.timeScale`, and atelier/shopper/runway movement speeds matched to stride to stop foot sliding.
+
+### Changed
+
+- Android version `0.6.0` (code 8); service-worker cache v8; README, AGENTS, test/performance reports, release notes, screenshots and Graphify graph refreshed (1,014 nodes, 2,679 edges, 58 communities).
+
 ## [0.5.0] — 2026-12-26
 
 ### Added

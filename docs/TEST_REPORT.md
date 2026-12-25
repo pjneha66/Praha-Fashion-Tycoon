@@ -1,4 +1,4 @@
-# Test report — v0.5.0
+# Test report — v0.6.0
 
 Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 · npm 10.9.8 · TypeScript 7.1.2 · Vite 7.3.8 · Three.js 0.180.0 · Capacitor 8.7.2
 
@@ -8,39 +8,40 @@ Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 ·
 | --- | --- | --- |
 | Unit/integration tests | `npm test` | **33/33 passing** |
 | TypeScript | `npm run typecheck` | Passed (strict, no errors) |
-| Production build | `npm run build` | Passed — entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,470.98 kB; `dist/models/facecap.glb` 325 KB, `dist/basis/` 570 KB, `dist/textures/` 13 files (~4.5 MB) |
+| Production build | `npm run build` | Passed — entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,599.61 kB; `dist/models/facecap.glb` 325 KB, `dist/basis/` 570 KB, `dist/textures/` 13 files (~4.5 MB) |
 | Capacitor sync | `npm run android:sync` | Passed |
 | Android Gradle build | `./gradlew clean assembleDebug assembleRelease --no-daemon` (JDK 21, Build-Tools 36.0.0) | **BUILD SUCCESSFUL** (220 tasks) |
-| APK badge | `aapt dump badging` | `com.praha.fashiontycoon`, versionName `0.5.0`, versionCode `7`, minSdk 24, targetSdk 36 |
+| APK badge | `aapt dump badging` | `com.praha.fashiontycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, targetSdk 36 |
 | APK integrity / signature | `unzip -t`, `apksigner verify` | Integrity OK; debug APK verifies with APK Signature Scheme v2; release APK unsigned |
-| Code graph | `graphify update . --force` | 868 nodes, 2,318 edges, 52 communities |
+| Code graph | `graphify update . --force` | 1,014 nodes, 2,679 edges, 58 communities |
 
-### APK artifacts (v0.5.0)
+### APK artifacts (v0.6.0)
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `PrahaFashionTycoon-v0.5.0-universal-debug.apk` | 10,502,767 | `5c03a10c1abfa2a74ae864879643091b7caa17ae922f746e630625c995b2cbb1` |
-| `PrahaFashionTycoon-v0.5.0-universal-release-unsigned.apk` | 9,164,211 | `a678c6081f6cf98bd25a28c205632eb8e39d5db0b7b8a6fd185209279d707be7` |
+| `PrahaFashionTycoon-v0.6.0-universal-debug.apk` | 10,546,879 | `266d6a918e3f74bb31c9c208bf8079a2a1fcf75df3b191ceb63b004c9ccc5bd4` |
+| `PrahaFashionTycoon-v0.6.0-universal-release-unsigned.apk` | 9,201,347 | `042c44709d95212c6fd54c21d5f273e3e7989f53c25278fdb7898257d5108d75` |
 
 ## Browser / visual checks (shared Chromium, WebGL2)
 
-- Load: no console errors on the Atelier home page or after switching to the Runway stage (console error hook installed before entering the stage).
-- Studio: 60 FPS reported at 1280×800; cascaded-shadow key light casts a soft shadow under the model and the studio render matches the previous lighting without regressions.
-- Boutique: 60 FPS reported; product thumbnails regenerate with non-CSM material clones (240×300 JPEG data URLs, none broken) and the crowd/audience shader material still compiles with CSM.
-- Runway desktop (1280×800): 55–60 FPS reported at 1.00× pixel ratio with composer, planar reflections, volumetric smoke and CSM active; no shader compile errors from the parallax, clearcoat flake, planar reflection or velocity-mask shaders after fixing the POM normal varying.
-- Runway mobile (393×852): no console errors; establishing and close-up captures inspected; motion blur/god-ray/heat-haze intensities were reduced after the first mobile capture showed an over-blurred close-up.
-- Effects inspected in screenshots: marble deck mirrors models and inlays, mirror pools show animated ripples and reflections, volumetric smoke columns and pit fog read as continuous volumes, god-ray shafts from LED/spotlight anchors, foreground/backstage planters with translucent foliage, per-object motion blur on walking models while audience stays sharp, heat shimmer limited to the lower stage band.
-- Screenshots in `docs/screenshots/`: `runway-show.jpg` (desktop establishing), `runway-closeup.jpg` (desktop close-up), `mobile-runway.jpg` and `mobile-runway-model.jpg` (phone 393×852), plus prior studio/garment/hair captures.
-- Quality fallback: with Low quality or battery saving the composer is bypassed and the direct renderer path remains active (shared with the WebGPU fallback path); no new dependencies were added (Three.js addons CSM, Reflector, EffectComposer, RenderPass, ShaderPass and OutputPass are imported from the existing `three` package).
+- Load: no console errors in Atelier home, after switching to Boutique or Runway, or after the v0.6 scene rebuild (console error hook installed before stage switches).
+- Atelier (1280×800): open-air palace courtyard studio renders with marble dais, koi moat, palace gate/cloister, banners, ivy, lanterns, blossom grove, cliff waterfalls/mist, grass, petals/embers and spectator guests; ~48–60 FPS reported at 1.00×. Product photography mode restores the clean cyclorama studio; Rose and Midnight background presets recolour sky/fog/lighting.
+- Boutique (1280×800 and phone 393×852): golden-hour palace terrace renders with planar-reflective marble floor, balustrade, koi pond with flow-mapped spouts, palace gate/plaque, blossom grove, cliffs and clouds; ~38–55 FPS reported at 1.00×; phone layout framing verified.
+- Runway (1280×800): the palace-garden courtyard renders with volumetric-cloud sunset sky, photoscanned courtyard/deck, koi rills, shape-grammar palace, SDF guardians, cliffs/waterfalls, blossom grove and the backstage doorway (models emerge and vanish through the tunnel); ~20–32 FPS reported in the headless browser with the full composer and adaptive pixel ratio (0.90–1.00×).
+- Walk cycle: side-view frame captures confirm a planted stride (heel strike, flat stance, toe-off, swing lift, bent knees, arm swing) for the atelier walk; shoppers and runway walk-in/walk-back are cadence-matched and no console errors occurred.
+- Effects inspected in screenshots: volumetric clouds with distinct lit/shade shapes in all three skies, waterfall flow-map sheets and mist particles, refractive koi water with caustics, marble/floor planar reflections, lantern emissive glow with bloom, PCSS soft shadows, GTAO contact shading, god rays and heat haze.
+- Screenshots in `docs/screenshots/`: `atelier-palace-courtyard.jpg`, `boutique-palace-terrace.jpg`, `runway-palace-garden.jpg`, plus prior garment/hair/runway captures.
+- Quality fallback: Low quality and battery saving bypass the composer and use the direct renderer path (shared with the WebGPU fallback path); no new npm dependencies were added — Three addons used are CSM, Reflector, EffectComposer, RenderPass, ShaderPass, OutputPass, GTAOPass, UnrealBloomPass and BufferGeometryUtils from the existing `three` package.
 
 ## Not verified in this environment
 
-- No Android emulator/device; APK installation, touch input, pointer ripple drops on a real touchscreen, native back button and on-device FPS are not device-tested.
-- Browser exposes no `navigator.gpu`/`VideoFrame` (WebGPU path unverified; the new effects are WebGL2-only) and no `navigator.serviceWorker` (live offline reload not exercised; cache bumped to v7).
-- Visual QA is not exhaustive across every garment × fabric × pose combination; the scanned face and audience remain stylised.
+- No Android emulator/device; APK installation, touch input, native back button and on-device FPS are not device-tested.
+- Browser exposes no `navigator.gpu`/`VideoFrame` (WebGPU path unverified; the new effects are WebGL2-only) and no `navigator.serviceWorker` (live offline reload not exercised; cache bumped to v8).
+- Visual QA is not exhaustive across every garment × fabric × pose combination; the scanned face, audience and guests remain stylised; performance figures are from the shared desktop headless browser.
 
-## Prior sweeps (v0.4.x)
+## Prior sweeps (v0.4.x–v0.5.0)
 
-- v0.4.2: all 8 hairstyles re-fitted to the scanned head with procedural eyebrows; T-shirt, Hoodie, Formal Shirt, Suit, Kurta, Wedding (male/female), Jeans, Skirt, Coat, Saree, Lehenga and Dress glitches fixed and verified; 796 nodes / 2,184 edges / 48 communities.
+- v0.5.0: photoscanned runway redesign, effect toolkit (CSM, planar reflection, POM, ripple sim, volumetric smoke, heat haze, god rays, motion blur), 868 nodes / 2,318 edges / 52 communities.
+- v0.4.2: all 8 hairstyles re-fitted to the scanned head with procedural eyebrows; garment glitches fixed and verified; 796 nodes / 2,184 edges / 48 communities.
 - v0.4.1: crotch/shoulder skin gaps closed, saree/lehenga drapes rebuilt, face skin-tone calibration, runway backstage/portal fixes.
 - v0.4.0: cloth simulation, scanned face skin match and PBR eyes, PMREM studio environment, single-draw-call audience, arrow-key walking.
