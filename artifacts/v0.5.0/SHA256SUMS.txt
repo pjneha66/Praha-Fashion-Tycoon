@@ -1,0 +1,2 @@
+5c03a10c1abfa2a74ae864879643091b7caa17ae922f746e630625c995b2cbb1  PrahaFashionTycoon-v0.5.0-universal-debug.apk
+a678c6081f6cf98bd25a28c205632eb8e39d5db0b7b8a6fd185209279d707be7  PrahaFashionTycoon-v0.5.0-universal-release-unsigned.apk

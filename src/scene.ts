@@ -22,6 +22,22 @@ import { buildGarment, buildStaticGarmentGroup, type BuiltGarment } from './garm
 import { addPart, createBuildContext, decorateTorso, addTorso, addSleeves, disposeBuildContext, garmentSignature, hexMix } from './garments-core.ts';
 import { loftGeometry } from './garment-geometry.ts';
 import { loadFaceTemplate } from './faceModel.ts';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import {
+  CascadedShadows,
+  RippleSimulation,
+  RunwayPostFX,
+  addClearcoatFlakes,
+  addParallaxOcclusion,
+  addPlanarReflection,
+  createFoliage,
+  createSmokeVolume,
+  createWaterMaterial,
+  getNonCSMClone,
+  loadPhotoscannedSet,
+  tileSource,
+  type PhotoscannedSet,
+} from './effects.ts';
 
 export type SceneMode = 'atelier' | 'boutique' | 'runway';
 export type CameraView = 'front' | 'side' | 'rear' | 'orbit' | 'portrait' | 'detail';
@@ -525,7 +541,27 @@ export function renderDesignThumbnail(
     scene.add(character.root);
     character.update(0.05);
     character.update(0.05);
+    // The scene shares cached garment/skin materials with the main renderer, where they carry
+    // cascaded-shadow defines. The thumbnail renderer has no CSM, so swap in plain clones.
+    const thumbnailRestores: Array<{ mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }> = [];
+    const needsCSMSwap = (entry: THREE.Material): boolean =>
+      Boolean((entry as unknown as { defines?: Record<string, unknown> }).defines?.USE_CSM);
+    scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const material = mesh.material;
+      if (Array.isArray(material)) {
+        if (material.some(needsCSMSwap)) {
+          thumbnailRestores.push({ mesh, material });
+          mesh.material = material.map((entry) => (needsCSMSwap(entry) ? getNonCSMClone(entry) : entry));
+        }
+      } else if (material && needsCSMSwap(material)) {
+        thumbnailRestores.push({ mesh, material });
+        mesh.material = getNonCSMClone(material);
+      }
+    });
     renderer.render(scene, camera);
+    for (const restore of thumbnailRestores) restore.mesh.material = restore.material;
     const dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.88);
     character.dispose();
     scene.remove(character.root);
@@ -561,7 +597,8 @@ export function disposeThumbnailRenderer(): void {
 
 export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = {}): Promise<FashionScene> {
   const { renderer, backend } = await createRenderer();
-  if (renderer instanceof THREE.WebGLRenderer) await loadFaceTemplate(renderer);
+  const webglRenderer = renderer instanceof THREE.WebGLRenderer ? renderer : null;
+  if (webglRenderer) await loadFaceTemplate(webglRenderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -571,6 +608,20 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
   host.append(canvas);
+
+  // Photoscanned CC0 material sets (Poly Haven) for the runway stage. Loaded before the scene is
+  // assembled so the first frame already shows the marble, steel plate and granite surfaces.
+  let runwayScans: { marble: PhotoscannedSet; metal: PhotoscannedSet; granite: PhotoscannedSet } | null = null;
+  if (webglRenderer) {
+    const anisotropy = Math.min(8, webglRenderer.capabilities.getMaxAnisotropy());
+    const baseUrl = import.meta.env.BASE_URL || './';
+    const [marble, metal, granite] = await Promise.all([
+      loadPhotoscannedSet(baseUrl, 'marble_01', anisotropy),
+      loadPhotoscannedSet(baseUrl, 'metal_plate_02', anisotropy),
+      loadPhotoscannedSet(baseUrl, 'granite_tile_02', anisotropy),
+    ]);
+    runwayScans = { marble, metal, granite };
+  }
 
   const crowdTime = { value: 0 };
   const scene = new THREE.Scene();
@@ -618,6 +669,38 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   const studioFill = new THREE.PointLight(0xffe8cf, 0.22, 8, 2);
   studioFill.position.set(0, 2.8, 1.6);
   scene.add(studioFill);
+
+  // Cascaded shadow maps replace the single key-light shadow. Three cascade lights follow the
+  // camera frustum (practical split, faded hand-off); the original keyLight just supplies the
+  // light direction and colour, while fill/rim remain regular directional lights.
+  let cascadedShadows: CascadedShadows | null = null;
+  if (webglRenderer) {
+    cascadedShadows = new CascadedShadows({
+      camera,
+      parent: scene,
+      cascades: 3,
+      maxFar: 28,
+      shadowMapSize: 1024,
+      lightDirection: new THREE.Vector3(3.8, -5.4, -3.9),
+      lightIntensity: 2.9,
+    });
+    keyLight.visible = false;
+    keyLight.castShadow = false;
+    keyLight.intensity = 0;
+  }
+  const csmify = (root: THREE.Object3D): void => {
+    cascadedShadows?.applyTo(root);
+  };
+  const applyKeyLight = (color: THREE.ColorRepresentation, intensity: number, position: [number, number, number]): void => {
+    keyLight.color.set(color);
+    keyLight.position.set(position[0], position[1], position[2]);
+    if (cascadedShadows) {
+      keyLight.intensity = 0;
+      cascadedShadows.setLight(keyLight.color, intensity, position);
+    } else {
+      keyLight.intensity = intensity;
+    }
+  };
 
   const ownedMaterials: THREE.Material[] = [];
   const ownedTextures: THREE.Texture[] = [];
@@ -783,6 +866,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       const shopper = createCharacter(appearance, { outfit: design, clip: index % 3 === 0 ? 'shop' : index % 3 === 1 ? 'walk' : 'holdBags', lod: 'low', expression: 'smile' });
       shopper.root.visible = false;
       boutiqueGroup.add(shopper.root);
+      csmify(shopper.root);
       boutiqueShoppers.push(shopper);
     });
   }
@@ -827,6 +911,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       character.root.position.set(slot.x, 0.26, slot.z);
       character.root.rotation.y = slotIndex % 2 === 0 ? 0.12 : -0.12;
       boutiqueGroup.add(character.root);
+      csmify(character.root);
       boutiqueModels.push({ character, slot: slotIndex });
       if (product.stock > 0) {
         const lookAppearance = defaultAppearance(slotIndex % 2 === 0 ? 'female' : 'male');
@@ -835,6 +920,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         group.scale.setScalar(0.48);
         group.position.set(slot.x + (slotIndex % 2 === 0 ? -0.35 : 0.35), 1.28, -3.5);
         boutiqueGroup.add(group);
+        csmify(group);
         boutiqueRacks.push({ group, built });
       }
     });
@@ -859,53 +945,274 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   const runwayLookTarget = new THREE.Vector3(0, 1.2, 0.2);
   const activeModelPosition = new THREE.Vector3(0, 1.2, 0);
   let activeShot = 'backstage';
+  let rippleSimulation: RippleSimulation | null = null;
+  let waterMaterial: THREE.ShaderMaterial | null = null;
+  let runwayReflector: Reflector | null = null;
+  let runwayPostFX: RunwayPostFX | null = null;
+  const waterMeshes: THREE.Mesh[] = [];
+  const smokeVolumes: Array<{ mesh: THREE.Mesh; material: THREE.ShaderMaterial; inverse: THREE.Matrix4 }> = [];
+  const runwayGodAnchors: Array<{ position: THREE.Vector3; intensity: number }> = [
+    { position: new THREE.Vector3(0, 6.5, -8.2), intensity: 0.95 },
+    { position: new THREE.Vector3(-2.4, 6.9, -1.2), intensity: 0.16 },
+    { position: new THREE.Vector3(2.4, 6.9, 0.4), intensity: 0.16 },
+  ];
 
   {
-    // Hall shell and polished floor
-    createMesh(runwayGroup, new THREE.PlaneGeometry(18, 20), envMaterial('#14161c', 0.5, 0.08), [0, 0.002, -2.2], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
-    const backHall = createMesh(runwayGroup, new THREE.BoxGeometry(15, 8, 0.3), envMaterial('#0b0e15', 0.84), [0, 4, -11.95], [0, 0, 0], [1, 1, 1], false, true);
+    // ---- Photoscanned stage materials (Poly Haven CC0 maps) ----
+    const marble = runwayScans?.marble ?? null;
+    const metal = runwayScans?.metal ?? null;
+    const granite = runwayScans?.granite ?? null;
+    const tiled = (source: THREE.Texture | null, rx: number, ry: number, ox = 0, oy = 0): THREE.Texture | undefined => {
+      const copy = tileSource(source, rx, ry, ox, oy);
+      if (!copy) return undefined;
+      ownedTextures.push(copy);
+      return copy;
+    };
+
+    // Hall: dark photoscanned granite tile floor and steel-clad walls
+    const hallFloorMap = tiled(granite?.map ?? null, 9, 10);
+    const hallFloorNormal = tiled(granite?.normalMap ?? null, 9, 10);
+    const hallFloorRough = tiled(granite?.roughnessMap ?? null, 9, 10);
+    const hallFloorMat = new THREE.MeshStandardMaterial({
+      color: '#3a3b46',
+      ...(hallFloorMap ? { map: hallFloorMap } : {}),
+      ...(hallFloorNormal ? { normalMap: hallFloorNormal } : {}),
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      ...(hallFloorRough ? { roughnessMap: hallFloorRough } : {}),
+      roughness: 0.52,
+      metalness: 0.16,
+      envMapIntensity: 0.55,
+    });
+    ownedMaterials.push(hallFloorMat);
+    const hallFloor = createMesh(runwayGroup, new THREE.PlaneGeometry(18, 20), hallFloorMat, [0, 0.002, -2.2], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
+    hallFloor.name = 'hall-photoscanned-granite';
+    const wallMetalMap = tiled(metal?.map ?? null, 6, 3);
+    const wallMetalNormal = tiled(metal?.normalMap ?? null, 6, 3);
+    const wallMetalRough = tiled(metal?.roughnessMap ?? null, 6, 3);
+    const wallMetalMat = new THREE.MeshStandardMaterial({
+      color: '#4d4a4c',
+      ...(wallMetalMap ? { map: wallMetalMap } : {}),
+      ...(wallMetalNormal ? { normalMap: wallMetalNormal } : {}),
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      ...(wallMetalRough ? { roughnessMap: wallMetalRough } : {}),
+      roughness: 0.62,
+      metalness: 0.72,
+      envMapIntensity: 0.5,
+    });
+    ownedMaterials.push(wallMetalMat);
+    const backHall = createMesh(runwayGroup, new THREE.BoxGeometry(15, 8, 0.3), wallMetalMat, [0, 4, -11.95], [0, 0, 0], [1, 1, 1], false, true);
     backHall.name = 'runway-back-wall';
     for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.3, 8, 19), envMaterial('#0d1018', 0.88), [side * 7.1, 4, -2.1], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.3, 8, 19), wallMetalMat, [side * 7.1, 4, -2.1], [0, 0, 0], [1, 1, 1], false, true);
     }
-    // Elevated glossy runway with gold trim and dark lacquer finish
-    const runwayMat = new THREE.MeshPhysicalMaterial({ color: '#1a202c', roughness: 0.18, metalness: 0.35, clearcoat: 0.85, clearcoatRoughness: 0.16, envMapIntensity: 0.9 });
-    ownedMaterials.push(runwayMat);
-    createMesh(runwayGroup, new THREE.BoxGeometry(2.6, RUNWAY_TOP, 13.9), envMaterial('#161b24', 0.36, 0.25), [0, RUNWAY_TOP / 2, -4.3], [0, 0, 0], [1, 1, 1], true, true);
-    createMesh(runwayGroup, new THREE.BoxGeometry(2.34, 0.022, 13.62), runwayMat, [0, RUNWAY_TOP + 0.012, -4.3], [0, 0, 0], [1, 1, 1], false, true);
+
+    // Runway deck: polished photoscanned marble with resin clearcoat, mica flake sparkle and
+    // real-time planar reflections of the models, audience and LED wall.
+    const reflectiveY = RUNWAY_TOP - 0.034;
+    const deckFloorMap = tiled(marble?.map ?? null, 0.72, 2.3);
+    const deckFloorNormal = tiled(marble?.normalMap ?? null, 0.72, 2.3);
+    const deckFloorRough = tiled(marble?.roughnessMap ?? null, 0.72, 2.3);
+    const runwayFloorMat = new THREE.MeshPhysicalMaterial({
+      color: '#62667c',
+      ...(deckFloorMap ? { map: deckFloorMap } : {}),
+      ...(deckFloorNormal ? { normalMap: deckFloorNormal } : {}),
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      ...(deckFloorRough ? { roughnessMap: deckFloorRough } : {}),
+      roughness: 0.24,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.045,
+      envMapIntensity: 0.2,
+    });
+    runwayFloorMat.name = 'runway-photoscanned-marble';
+    ownedMaterials.push(runwayFloorMat);
+    addClearcoatFlakes(runwayFloorMat, { scale: 62, strength: 0.4, sparkle: 1.15, tint: '#ffe8c4', lightDirection: [-0.3, 0.82, 0.48] });
+
+    // Steel-plate runway body with parallax-occluded panel relief
+    const deckSideMap = tiled(metal?.map ?? null, 7, 0.55);
+    const deckSideNormal = tiled(metal?.normalMap ?? null, 7, 0.55);
+    const deckSideRough = tiled(metal?.roughnessMap ?? null, 7, 0.55);
+    const deckSideHeight = tiled(metal?.heightMap ?? null, 7, 0.55);
+    const deckSideMat = new THREE.MeshStandardMaterial({
+      color: '#847c76',
+      ...(deckSideMap ? { map: deckSideMap } : {}),
+      ...(deckSideNormal ? { normalMap: deckSideNormal } : {}),
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      ...(deckSideRough ? { roughnessMap: deckSideRough } : {}),
+      roughness: 0.62,
+      metalness: 0.78,
+      envMapIntensity: 0.55,
+    });
+    ownedMaterials.push(deckSideMat);
+    if (deckSideHeight) addParallaxOcclusion(deckSideMat, { heightMap: deckSideHeight, scale: 0.028, steps: 9 });
+    createMesh(runwayGroup, new THREE.BoxGeometry(2.6, RUNWAY_TOP, 13.9), deckSideMat, [0, RUNWAY_TOP / 2, -4.3], [0, 0, 0], [1, 1, 1], true, true);
+
+    const runwayFloor = createMesh(runwayGroup, new THREE.PlaneGeometry(2.44, 13.62), runwayFloorMat, [0, RUNWAY_TOP + 0.012, -4.3], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
+    runwayFloor.name = 'runway-marble-floor';
+    // Layer 1 keeps the deck out of the planar-reflection pass (the reflection camera only sees layer 0).
+    runwayFloor.layers.set(1);
+    camera.layers.enable(1);
+
+    // Gold and onyx inlays framing the deck
+    const inlayGold = new THREE.MeshStandardMaterial({ color: '#c9a25c', roughness: 0.24, metalness: 0.96, envMapIntensity: 0.9 });
+    const inlayDark = new THREE.MeshStandardMaterial({ color: '#23252d', roughness: 0.3, metalness: 0.7, envMapIntensity: 0.7 });
+    ownedMaterials.push(inlayGold, inlayDark);
     for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.035, 0.02, 13.7), emissiveMaterial('#e4c17d', 1.2), [side * 1.16, RUNWAY_TOP + 0.026, -4.3], [0, 0, 0], [1, 1, 1], false, false);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.018, 0.018, 13.6), emissiveMaterial('#f4e7cb', 0.8), [side * 0.66, RUNWAY_TOP + 0.027, -4.3], [0, 0, 0], [1, 1, 1], false, false);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.032, 0.012, 13.62), inlayGold, [side * 1.19, RUNWAY_TOP + 0.019, -4.3], [0, 0, 0], [1, 1, 1], false, false);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.016, 0.012, 13.62), inlayDark, [side * 0.62, RUNWAY_TOP + 0.019, -4.3], [0, 0, 0], [1, 1, 1], false, false);
     }
+    for (const z of [-6.9, -4.55, -2.2, 0.15]) {
+      createMesh(runwayGroup, new THREE.BoxGeometry(2.34, 0.011, 0.03), inlayGold, [0, RUNWAY_TOP + 0.019, z], [0, 0, 0], [1, 1, 1], false, false);
+    }
+
     // Front apron for the photographer pit (kept low and clear of the camera corridor)
     createMesh(runwayGroup, new THREE.BoxGeometry(6.5, 0.05, 1.3), envMaterial('#1c2029', 0.72, 0.12), [0, 0.03, 2.8], [0, 0, 0], [1, 1, 1], false, true);
-    // Stage architecture: art-deco portal framing the backstage opening
-    const archMat = envMaterial('#141922', 0.3, 0.5);
-    const trimMat = envMaterial('#c8a565', 0.28, 0.82);
+
+    // Mirror pools flanking the deck: dynamic planar reflection + CPU ripple simulation
+    const rillCenterZ = -2.875;
+    const rillLength = 10.85;
+    rippleSimulation = webglRenderer ? new RippleSimulation(64, 320) : null;
+    if (webglRenderer) {
+      runwayReflector = new Reflector(new THREE.PlaneGeometry(4.34, 11.1), {
+        clipBias: 0.003,
+        textureWidth: 1024,
+        textureHeight: 1024,
+        color: 0xffffff,
+        multisample: 0,
+      });
+      runwayReflector.rotation.x = -Math.PI / 2;
+      runwayReflector.position.set(0, reflectiveY, rillCenterZ);
+      runwayReflector.renderOrder = -100;
+      runwayReflector.name = 'runway-planar-reflector';
+      runwayGroup.add(runwayReflector);
+      // The reflection camera only renders layer 0; deck and water live on layer 1.
+      runwayReflector.camera.layers.set(0);
+      const reflectorMaterial = runwayReflector.material as THREE.ShaderMaterial;
+      const reflectionTexture = runwayReflector.getRenderTarget().texture;
+      const reflectionMatrix = reflectorMaterial.uniforms.textureMatrix.value as THREE.Matrix4;
+      addPlanarReflection(runwayFloorMat, {
+        texture: reflectionTexture,
+        matrix: reflectionMatrix,
+        strength: 0.95,
+        tint: '#eef2ff',
+      });
+      if (rippleSimulation) {
+        waterMaterial = createWaterMaterial({
+          reflectionTexture,
+          reflectionMatrix,
+          rippleTexture: rippleSimulation.texture,
+          rippleTexel: rippleSimulation.texel,
+          rippleStrength: 0.16,
+        });
+      }
+    }
+    let waterSurfaceMat: THREE.Material;
+    if (waterMaterial) {
+      waterSurfaceMat = waterMaterial;
+      ownedMaterials.push(waterMaterial);
+    } else {
+      const fallbackWater = new THREE.MeshPhysicalMaterial({ color: '#0a1a22', roughness: 0.08, metalness: 0.5, clearcoat: 0.6 });
+      ownedMaterials.push(fallbackWater);
+      waterSurfaceMat = fallbackWater;
+    }
+    const rillMetalMap = tiled(metal?.map ?? null, 2, 8);
+    const rillMetalNormal = tiled(metal?.normalMap ?? null, 2, 8);
+    const rillMetalRough = tiled(metal?.roughnessMap ?? null, 2, 8);
+    const rillBasinMat = new THREE.MeshStandardMaterial({
+      color: '#3a393f',
+      ...(rillMetalMap ? { map: rillMetalMap } : {}),
+      ...(rillMetalNormal ? { normalMap: rillMetalNormal } : {}),
+      ...(rillMetalRough ? { roughnessMap: rillMetalRough } : {}),
+      roughness: 0.55,
+      metalness: 0.8,
+      envMapIntensity: 0.5,
+    });
+    ownedMaterials.push(rillBasinMat);
     for (const side of [-1, 1]) {
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.72, 4.4, 0.72), archMat, [side * 2.7, 2.2, -8.35], [0, 0, 0], [1, 1, 1], true, true);
-      createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 4.0, 0.78), trimMat, [side * 2.32, 2.15, -8.35], [0, 0, 0], [1, 1, 1], false, true);
+      const rillX = side * 1.78;
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.29, rillLength), rillBasinMat, [rillX, 0.145, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 0.044, rillLength + 0.04), inlayGold, [side * 2.18, 0.3, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 0.052, rillLength + 0.04), deckSideMat, [side * 1.36, RUNWAY_TOP - 0.01, rillCenterZ], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.05, 0.06), inlayGold, [rillX, 0.296, rillCenterZ + rillLength / 2 + 0.02], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.94, 0.05, 0.06), inlayGold, [rillX, 0.296, rillCenterZ - rillLength / 2 - 0.02], [0, 0, 0], [1, 1, 1], false, true);
+      const waterMesh = createMesh(
+        runwayGroup,
+        new THREE.PlaneGeometry(0.74, rillLength - 0.04, 1, 1),
+        waterSurfaceMat,
+        [rillX, 0.301, rillCenterZ],
+        [-Math.PI / 2, 0, 0],
+        [1, 1, 1],
+        false,
+        false,
+      );
+      waterMesh.layers.set(1);
+      waterMesh.name = 'runway-water-rill';
+      waterMeshes.push(waterMesh);
+    }
+
+    // Portal: granite monoliths on steel plinths, brushed metal arch with parallax panel relief
+    const portalStoneMap = tiled(granite?.map ?? null, 1.2, 2.4);
+    const portalStoneNormal = tiled(granite?.normalMap ?? null, 1.2, 2.4);
+    const portalStoneRough = tiled(granite?.roughnessMap ?? null, 1.2, 2.4);
+    const portalStoneHeight = tiled(granite?.heightMap ?? null, 1.2, 2.4);
+    const portalStoneMat = new THREE.MeshStandardMaterial({
+      color: '#6c646a',
+      ...(portalStoneMap ? { map: portalStoneMap } : {}),
+      ...(portalStoneNormal ? { normalMap: portalStoneNormal } : {}),
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      ...(portalStoneRough ? { roughnessMap: portalStoneRough } : {}),
+      roughness: 0.56,
+      metalness: 0.14,
+      envMapIntensity: 0.5,
+    });
+    ownedMaterials.push(portalStoneMat);
+    if (portalStoneHeight) addParallaxOcclusion(portalStoneMat, { heightMap: portalStoneHeight, scale: 0.022, steps: 8 });
+
+    const archMap = tiled(metal?.map ?? null, 5, 1);
+    const archNormal = tiled(metal?.normalMap ?? null, 5, 1);
+    const archRough = tiled(metal?.roughnessMap ?? null, 5, 1);
+    const archHeight = tiled(metal?.heightMap ?? null, 5, 1);
+    const archMat = new THREE.MeshStandardMaterial({
+      color: '#6f6a67',
+      ...(archMap ? { map: archMap } : {}),
+      ...(archNormal ? { normalMap: archNormal } : {}),
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      ...(archRough ? { roughnessMap: archRough } : {}),
+      roughness: 0.58,
+      metalness: 0.82,
+      envMapIntensity: 0.55,
+    });
+    ownedMaterials.push(archMat);
+    if (archHeight) addParallaxOcclusion(archMat, { heightMap: archHeight, scale: 0.03, steps: 10 });
+
+    const trimMat = inlayGold;
+    const portalZ = -8.35;
+    for (const side of [-1, 1]) {
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.62, 4.5, 0.62), portalStoneMat, [side * 2.78, 2.25, portalZ], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.86, 0.36, 0.86), archMat, [side * 2.78, 0.18, portalZ], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.8, 0.18, 0.8), trimMat, [side * 2.78, 4.59, portalZ], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.05, 3.9, 0.68), trimMat, [side * 2.42, 2.2, portalZ], [0, 0, 0], [1, 1, 1], false, true);
       for (let step = 0; step < 3; step++) {
-        createMesh(runwayGroup, new THREE.BoxGeometry(0.5 - step * 0.12, 0.14, 0.5), archMat, [side * (3.25 + step * 0.2), 0.55 + step * 0.4, -8.35], [0, 0, 0], [1, 1, 1], true, true);
+        createMesh(runwayGroup, new THREE.BoxGeometry(0.5 - step * 0.12, 0.14, 0.5), archMat, [side * (3.42 + step * 0.2), 0.55 + step * 0.4, portalZ], [0, 0, 0], [1, 1, 1], true, true);
       }
-    }
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.4, 0.62, 0.72), archMat, [0, 4.45, -8.35], [0, 0, 0], [1, 1, 1], true, true);
-    createMesh(runwayGroup, new THREE.BoxGeometry(5.6, 0.05, 0.8), trimMat, [0, 4.15, -8.35], [0, 0, 0], [1, 1, 1], false, true);
-    // Decorative vertical fins on portal sides
-    for (const side of [-1, 1]) {
       for (let i = 0; i < 5; i++) {
-        createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 3.2 - i * 0.32, 0.18), envMaterial('#1f2632', 0.4, 0.3), [side * (3.18 + i * 0.11), 2.1, -8.55], [0, 0, 0], [1, 1, 1], false, true);
+        createMesh(runwayGroup, new THREE.BoxGeometry(0.06, 3.2 - i * 0.32, 0.18), archMat, [side * (3.28 + i * 0.11), 2.1, portalZ - 0.2], [0, 0, 0], [1, 1, 1], false, true);
       }
     }
+    createMesh(runwayGroup, new THREE.BoxGeometry(6.7, 0.52, 0.72), archMat, [0, 4.86, portalZ], [0, 0, 0], [1, 1, 1], true, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(5.86, 0.05, 0.78), trimMat, [0, 4.58, portalZ], [0, 0, 0], [1, 1, 1], false, true);
+
     // Main LED brand screen above the portal
     const initialScreen = sceneTexture(screenTexture('PRAHA', 'Runway Show', 'Atelier Collection', '#d4b06d', true));
     runwayScreenTexture = initialScreen;
-    const screenMat = new THREE.MeshStandardMaterial({ map: initialScreen, emissive: new THREE.Color('#ffffff'), emissiveMap: initialScreen, emissiveIntensity: 0.82, roughness: 0.58, metalness: 0.05 });
+    const screenMat = new THREE.MeshStandardMaterial({ map: initialScreen, emissive: new THREE.Color('#ffffff'), emissiveMap: initialScreen, emissiveIntensity: 0.95, roughness: 0.58, metalness: 0.05 });
     runwaySignMaterial = screenMat;
     ownedMaterials.push(screenMat);
-    createMesh(runwayGroup, new THREE.PlaneGeometry(5.85, 2.92), screenMat, [0, 6.2, -8.22], [0, 0, 0], [1, 1, 1], false, false);
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.35, 0.16, 0.35), archMat, [0, 7.72, -8.28], [0, 0, 0], [1, 1, 1], false, true);
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.35, 0.16, 0.35), archMat, [0, 4.72, -8.28], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.PlaneGeometry(5.5, 2.68), screenMat, [0, 6.52, -8.22], [0, 0, 0], [1, 1, 1], false, false);
+    createMesh(runwayGroup, new THREE.BoxGeometry(6.1, 0.16, 0.34), archMat, [0, 7.93, -8.28], [0, 0, 0], [1, 1, 1], false, true);
+    for (const side of [-1, 1]) {
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.18, 2.86, 0.34), archMat, [side * 2.84, 6.52, -8.28], [0, 0, 0], [1, 1, 1], false, true);
+    }
     // Side LED panels with deco pattern
     const sideTex = sceneTexture(sidePanelTexture('#d4b06d'));
     const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, emissive: new THREE.Color('#ffffff'), emissiveMap: sideTex, emissiveIntensity: 0.55, roughness: 0.65 });
@@ -928,7 +1235,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     }
 
     // Backstage dressing room behind portal
-    createMesh(runwayGroup, new THREE.BoxGeometry(6.2, 0.06, 3.1), envMaterial('#2a2622', 0.72), [0, RUNWAY_TOP + 0.03, -10.15], [0, 0, 0], [1, 1, 1], false, true);
+    createMesh(runwayGroup, new THREE.BoxGeometry(6.2, 0.04, 3.1), envMaterial('#2f2b28', 0.6, 0.16), [0, RUNWAY_TOP - 0.008, -10.15], [0, 0, 0], [1, 1, 1], false, true);
     createMesh(runwayGroup, new THREE.BoxGeometry(6.2, 4.2, 0.18), envMaterial('#1a1614', 0.82), [0, 2.4, -11.65], [0, 0, 0], [1, 1, 1], false, true);
     for (const side of [-1, 1]) {
       createMesh(runwayGroup, new THREE.BoxGeometry(0.18, 4.2, 3.1), envMaterial('#171412', 0.84), [side * 3.1, 2.4, -10.15], [0, 0, 0], [1, 1, 1], false, true);
@@ -983,7 +1290,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     for (const side of [-1, 1]) {
       for (let row = 0; row < rows; row++) {
         const tierH = 0.1 + row * 0.105;
-        const x = side * (2.35 + row * 0.56);
+        const x = side * (2.62 + row * 0.56);
         createMesh(runwayGroup, new THREE.BoxGeometry(0.56, tierH, 10.9), envMaterial('#161922', 0.72, 0.1), [x, tierH / 2, -2.65], [0, 0, 0], [1, 1, 1], false, true);
         for (let seat = 0; seat < seatsPerSide; seat++) {
           const z = -7.35 + seat * 0.8 + row * 0.12;
@@ -1207,7 +1514,7 @@ diffuseColor.rgb = crowdColor;`);
 
     // Photographer pit: tripods, cameras and flash units kept to the front sides so the
     // central camera corridor to the runway stays clear
-    const pressXs = [-3.25, -2.72, -2.2, 2.2, 2.72, 3.25];
+    const pressXs = [-3.5, -3.05, -2.6, 2.6, 3.05, 3.5];
     const tripodMat = envMaterial('#22252b', 0.42, 0.5);
     for (let i = 0; i < pressXs.length; i++) {
       const px = pressXs[i]!;
@@ -1227,11 +1534,11 @@ diffuseColor.rgb = crowdColor;`);
 
     // Spotlights with visible fixtures and beams
     const spotConfigs = [
-      { x: -2.9, z: -6.4, color: '#ffe3bd', tiltX: 0.52, tiltZ: -0.28, intensity: 150 },
-      { x: 2.9, z: -5.2, color: '#e6ecff', tiltX: 0.48, tiltZ: 0.3, intensity: 140 },
-      { x: -2.4, z: -1.2, color: '#ffe8cc', tiltX: 0.42, tiltZ: -0.2, intensity: 128 },
-      { x: 2.4, z: 0.4, color: '#f2dcf5', tiltX: 0.4, tiltZ: 0.22, intensity: 124 },
-      { x: 0, z: 2.2, color: '#fff2d9', tiltX: 0.5, tiltZ: 0, intensity: 136 },
+      { x: -2.9, z: -6.4, color: '#ffe3bd', tiltX: 0.52, tiltZ: -0.28, intensity: 116 },
+      { x: 2.9, z: -5.2, color: '#e6ecff', tiltX: 0.48, tiltZ: 0.3, intensity: 108 },
+      { x: -2.4, z: -1.2, color: '#ffe8cc', tiltX: 0.42, tiltZ: -0.2, intensity: 98 },
+      { x: 2.4, z: 0.4, color: '#f2dcf5', tiltX: 0.4, tiltZ: 0.22, intensity: 94 },
+      { x: 0, z: 2.2, color: '#fff2d9', tiltX: 0.5, tiltZ: 0, intensity: 104 },
     ];
     for (const config of spotConfigs) {
       const fixture = new THREE.Group();
@@ -1258,14 +1565,6 @@ diffuseColor.rgb = crowdColor;`);
       cone.name = 'spotlight-beam';
       runwaySpotlights.push({ light, cone, fixture, baseX: config.x, baseZ: config.z, color: config.color });
     }
-    // Warm stage wash and rim lights
-    const wash = new THREE.DirectionalLight(0xffe3bf, 0.85);
-    wash.position.set(-2.5, 5.2, 4.5);
-    runwayGroup.add(wash);
-    const rimWash = new THREE.DirectionalLight(0xa9c0ff, 0.55);
-    rimWash.position.set(2.2, 3.4, -7.5);
-    runwayGroup.add(rimWash);
-
     // Flash sprite pool
     const flashTex = sceneTexture(flashTexture());
     for (let index = 0; index < 12; index++) {
@@ -1276,6 +1575,102 @@ diffuseColor.rgb = crowdColor;`);
       sprite.scale.set(0.7, 0.7, 1);
       runwayFlashGroup.add(sprite);
       flashSprites.push({ sprite, life: 0, maxLife: 0.15 });
+    }
+
+    // Photoreal potted foliage with translucent leaf cards flanking the runway and backstage
+    const planterMap = tiled(marble?.map ?? null, 1, 1.4);
+    const planterNormal = tiled(marble?.normalMap ?? null, 1, 1.4);
+    const planterMat = new THREE.MeshStandardMaterial({
+      color: '#4f4a50',
+      ...(planterMap ? { map: planterMap } : {}),
+      ...(planterNormal ? { normalMap: planterNormal } : {}),
+      roughness: 0.5,
+      metalness: 0.22,
+      envMapIntensity: 0.6,
+    });
+    ownedMaterials.push(planterMat);
+    const planterPositions: Array<[number, number, number, number]> = [
+      [-2.02, 0.0, 3.28, 1.05],
+      [2.02, 0.0, 3.28, 1.05],
+      [-2.58, RUNWAY_TOP + 0.012, -10.42, 0.94],
+      [2.58, RUNWAY_TOP + 0.012, -10.42, 0.94],
+    ];
+    planterPositions.forEach(([px, py, pz, scale], index) => {
+      const planter = new THREE.Group();
+      planter.position.set(px, py, pz);
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.25, 0.72, 8), planterMat);
+      pot.position.y = 0.36;
+      pot.castShadow = true;
+      pot.receiveShadow = true;
+      planter.add(pot);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.024, 8, 16), inlayGold);
+      lip.rotation.x = Math.PI / 2;
+      lip.position.y = 0.72;
+      planter.add(lip);
+      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.04, 12), envMaterial('#1d1915', 0.95));
+      soil.position.y = 0.7;
+      planter.add(soil);
+      const foliage = createFoliage(97 + index * 31, 1.05 * scale, 0.45 * scale);
+      foliage.position.y = 0.7;
+      planter.add(foliage);
+      planter.name = 'runway-planter';
+      runwayGroup.add(planter);
+    });
+
+    // Smoke machine heads at the pit corners and volumetric fog volumes across the stage
+    for (const side of [-1, 1]) {
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.36, 0.2, 0.28), envMaterial('#1b1e25', 0.42, 0.5), [side * 1.05, 0.14, 3.55], [0, side * -0.3, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.05, 0.03, 0.02), emissiveMaterial('#8fe3ff', 2.0), [side * 1.05, 0.23, 3.7], [0, 0, 0], [1, 1, 1], false, false);
+    }
+    const smokeSpecs: Array<{
+      width: number;
+      height: number;
+      depth: number;
+      position: [number, number, number];
+      color: string;
+      edge: string;
+      density: number;
+      seed: number;
+      speed: number;
+      steps: number;
+    }> = [
+      { width: 5.4, height: 1.15, depth: 2.9, position: [0, 0.66, 3.25], color: '#9db2d9', edge: '#0f1420', density: 0.46, seed: 1.3, speed: 0.3, steps: 9 },
+      { width: 5.0, height: 2.5, depth: 2.0, position: [0, 1.9, -10.5], color: '#b9c6e8', edge: '#151b2b', density: 0.42, seed: 2.1, speed: 0.24, steps: 8 },
+      { width: 1.15, height: 2.9, depth: 1.15, position: [-2.05, 3.55, -8.02], color: '#ffd6ab', edge: '#2a1c1f', density: 0.46, seed: 3.7, speed: 0.42, steps: 9 },
+      { width: 1.15, height: 2.9, depth: 1.15, position: [2.05, 3.55, -8.02], color: '#c6d9ff', edge: '#141d35', density: 0.46, seed: 4.9, speed: 0.42, steps: 9 },
+    ];
+    for (const spec of smokeSpecs) {
+      const mesh = createSmokeVolume({
+        width: spec.width,
+        height: spec.height,
+        depth: spec.depth,
+        color: spec.color,
+        edgeColor: spec.edge,
+        density: spec.density,
+        seed: spec.seed,
+        speed: spec.speed,
+        steps: spec.steps,
+      });
+      mesh.position.set(spec.position[0], spec.position[1], spec.position[2]);
+      // Layer 1: seen by the main camera, skipped by the planar reflection pass to save fill-rate.
+      mesh.layers.set(1);
+      runwayGroup.add(mesh);
+      const material = mesh.material as THREE.ShaderMaterial;
+      ownedMaterials.push(material);
+      smokeVolumes.push({ mesh, material, inverse: new THREE.Matrix4() });
+    }
+
+    // Cinematic post-processing (per-object motion blur, heat haze, god rays)
+    if (webglRenderer) {
+      runwayPostFX = new RunwayPostFX({
+        renderer: webglRenderer,
+        scene,
+        camera,
+        modelsRoot: runwayModelsGroup,
+        width: host.clientWidth || window.innerWidth || 1280,
+        height: host.clientHeight || window.innerHeight || 800,
+        pixelRatio: renderer.getPixelRatio(),
+      });
     }
   }
 
@@ -1324,8 +1719,10 @@ diffuseColor.rgb = crowdColor;`);
       character.root.position.set((index - 1.5) * 0.62, RUNWAY_TOP + 0.01, RUNWAY_START_Z + index * 0.3);
       character.root.rotation.y = 0;
       runwayModelsGroup.add(character.root);
+      csmify(character.root);
       runwayRuntimes.push({ character, lastClip: 'idle', index });
     }
+    runwayPostFX?.resetMotion();
   }
 
   function startRunwayShow(): void {
@@ -1653,6 +2050,23 @@ diffuseColor.rgb = crowdColor;`);
     }
   }
 
+  const rippleRaycaster = new THREE.Raycaster();
+  const ripplePointer = new THREE.Vector2();
+  function onCanvasPointerDown(event: PointerEvent): void {
+    if (mode !== 'runway' || !rippleSimulation) return;
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (!width || !height) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    ripplePointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    rippleRaycaster.setFromCamera(ripplePointer, camera);
+    const hits = rippleRaycaster.intersectObjects(waterMeshes, false);
+    const hit = hits[0];
+    if (hit?.uv) rippleSimulation.drop(hit.uv.x, hit.uv.y, 1.0, 3.3);
+  }
+  canvas.addEventListener('pointerdown', onCanvasPointerDown);
+
   window.addEventListener('keydown', onAtelierKeyDown);
   window.addEventListener('keyup', onAtelierKeyUp);
   window.addEventListener('blur', resetAtelierKeys);
@@ -1688,12 +2102,14 @@ diffuseColor.rgb = crowdColor;`);
       atelierCharacter.root.rotation.y = 0;
       atelierWalking = false;
       atelierGroup.add(atelierCharacter.root);
+      csmify(atelierCharacter.root);
       atelierAppearanceSig = appearanceSig;
       atelierDesignSig = designSignature(design);
     } else {
       const designSig = designSignature(design);
       if (designSig !== atelierDesignSig) {
         atelierCharacter.setOutfit(design);
+        csmify(atelierCharacter.root);
         atelierDesignSig = designSig;
       }
       if (options.pose && !atelierWalking && options.pose !== atelierCharacter.clip) atelierCharacter.setClip(options.pose, 0.3);
@@ -1793,7 +2209,7 @@ diffuseColor.rgb = crowdColor;`);
       };
       const p = presets[atelierLighting];
       hemiLight.color.set(p.key); hemiLight.groundColor.set(dark ? '#36322d' : '#8c8173'); hemiLight.intensity = p.hemi * (dark ? 0.8 : 1);
-      keyLight.color.set(p.key); keyLight.intensity = p.keyI; keyLight.position.set(...p.keyPos);
+      applyKeyLight(p.key, p.keyI, p.keyPos);
       fillLight.color.set(p.fill); fillLight.intensity = p.fillI;
       rimLight.color.set(p.rim); rimLight.intensity = p.rimI;
       studioFill.color.set(p.key); studioFill.intensity = dark ? 0.22 : 0.32;
@@ -1803,7 +2219,7 @@ diffuseColor.rgb = crowdColor;`);
       backdropMaterial.color.set(dark ? '#b7b2a8' : '#ffffff');
     } else if (mode === 'boutique') {
       hemiLight.color.set('#fff7ea'); hemiLight.groundColor.set('#8a7f71'); hemiLight.intensity = 1.02;
-      keyLight.color.set('#fff1dc'); keyLight.intensity = 2.25; keyLight.position.set(-3.6, 7.2, 5.8);
+      applyKeyLight('#fff1dc', 2.25, [-3.6, 7.2, 5.8]);
       fillLight.color.set('#e4edff'); fillLight.intensity = 0.9;
       rimLight.color.set('#ffe2bc'); rimLight.intensity = 1.1;
       studioFill.intensity = 0.25;
@@ -1811,12 +2227,12 @@ diffuseColor.rgb = crowdColor;`);
       scene.environmentIntensity = 0.45;
       scene.background = new THREE.Color('#e6e1d8');
     } else {
-      hemiLight.color.set('#8e9ab8'); hemiLight.groundColor.set('#0c0e14'); hemiLight.intensity = 0.34;
-      keyLight.color.set('#d6dff2'); keyLight.intensity = 0.55; keyLight.position.set(-2.6, 6.4, 3.4);
+      hemiLight.color.set('#8e9ab8'); hemiLight.groundColor.set('#0c0e14'); hemiLight.intensity = 0.4;
+      applyKeyLight('#d6dff2', 0.5, [-2.6, 6.4, 3.4]);
       fillLight.color.set('#6d7ca8'); fillLight.intensity = 0.32;
       rimLight.color.set('#ffd9a8'); rimLight.intensity = 0.65;
       studioFill.intensity = 0.05;
-      renderer.toneMappingExposure = 0.94;
+      renderer.toneMappingExposure = 0.88;
       scene.environmentIntensity = 0.24;
       scene.background = new THREE.Color('#07090d');
     }
@@ -1883,21 +2299,43 @@ diffuseColor.rgb = crowdColor;`);
     return Math.max(0.55, Math.min(dpr, cap) * adaptiveScale);
   }
 
+  function rendererPixelRatio(): number {
+    return effectiveMaxPixelRatio();
+  }
+
+  function syncPostFXSize(): void {
+    if (!runwayPostFX) return;
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (!width || !height) return;
+    runwayPostFX.setSize(width, height, rendererPixelRatio());
+  }
+
   function applyRendererResolution(): void {
-    renderer.setPixelRatio(effectiveMaxPixelRatio());
+    renderer.setPixelRatio(rendererPixelRatio());
     const width = host.clientWidth;
     const height = host.clientHeight;
     if (width > 0 && height > 0) renderer.setSize(width, height, false);
+    syncPostFXSize();
   }
 
   function applyShadowQuality(): void {
     const shadowsEnabled = !batterySaving && (qualityPreset !== 'low' || adaptiveScale > 0.7);
-    keyLight.castShadow = shadowsEnabled;
     const size = qualityPreset === 'high' ? 2048 : qualityPreset === 'low' ? 512 : 1024;
-    if (keyLight.shadow.mapSize.x !== size) {
-      keyLight.shadow.mapSize.set(size, size);
-      keyLight.shadow.map?.dispose();
-      (keyLight.shadow as { map?: THREE.WebGLRenderTarget | null }).map = null;
+    if (cascadedShadows) {
+      cascadedShadows.setShadowQuality(shadowsEnabled, size);
+    } else {
+      keyLight.castShadow = shadowsEnabled;
+      if (keyLight.shadow.mapSize.x !== size) {
+        keyLight.shadow.mapSize.set(size, size);
+        keyLight.shadow.map?.dispose();
+        (keyLight.shadow as { map?: THREE.WebGLRenderTarget | null }).map = null;
+      }
+    }
+    if (runwayReflector) {
+      const reflectionSize = qualityPreset === 'high' ? 1024 : qualityPreset === 'low' ? 512 : 768;
+      const target = runwayReflector.getRenderTarget();
+      if (target.width !== reflectionSize) target.setSize(reflectionSize, reflectionSize);
     }
   }
 
@@ -1963,7 +2401,31 @@ diffuseColor.rgb = crowdColor;`);
     } else {
       updateRunway(delta);
     }
-    renderer.render(scene, camera);
+    if (mode === 'runway') {
+      if (rippleSimulation) rippleSimulation.update(delta, true);
+      if (waterMaterial) waterMaterial.uniforms.uTime.value = residentTime;
+      for (const smoke of smokeVolumes) {
+        smoke.material.uniforms.uTime.value = residentTime;
+        smoke.mesh.updateMatrixWorld();
+        smoke.inverse.copy(smoke.mesh.matrixWorld).invert();
+        (smoke.material.uniforms.uCamLocal.value as THREE.Vector3).copy(camera.position).applyMatrix4(smoke.inverse);
+      }
+    }
+    cascadedShadows?.sync();
+    const useRunwayPost = runwayPostFX !== null && mode === 'runway' && !batterySaving && qualityPreset !== 'low';
+    if (useRunwayPost && runwayPostFX) {
+      const godRamp = runwayShowTime < 1.6 ? 0.26 + 0.28 * (runwayShowTime / 1.6) : 0.54;
+      runwayPostFX.render({
+        delta,
+        time: residentTime,
+        heat: 0.66,
+        god: godRamp,
+        blur: 0.9,
+        godAnchors: runwayGodAnchors,
+      });
+    } else {
+      renderer.render(scene, camera);
+    }
     statFrames++;
     const windowSeconds = (now - statWindowStart) / 1000;
     if (windowSeconds >= 0.5) {
@@ -2007,6 +2469,7 @@ diffuseColor.rgb = crowdColor;`);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    syncPostFXSize();
     if (!userInteracted) {
       if (mode === 'atelier') applyAtelierCamera();
       else if (mode === 'boutique') applyBoutiqueCamera();
@@ -2044,6 +2507,7 @@ diffuseColor.rgb = crowdColor;`);
   applyQualitySettings();
   applyLightingForMode();
   applyAtelierCamera();
+  csmify(scene);
   boutiqueGroup.visible = false;
   runwayGroup.visible = false;
 
@@ -2148,12 +2612,25 @@ diffuseColor.rgb = crowdColor;`);
       window.removeEventListener('blur', resetAtelierKeys);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      canvas.removeEventListener('pointerdown', onCanvasPointerDown);
       controls.dispose();
       disposeAtelierCharacter();
+      runwayPostFX?.dispose();
+      runwayPostFX = null;
+      disposeRunwayModels();
       for (const shopper of boutiqueShoppers) shopper.dispose();
       boutiqueShoppers.length = 0;
       clearBoutiqueDisplay();
-      disposeRunwayModels();
+      cascadedShadows?.dispose();
+      cascadedShadows = null;
+      runwayReflector?.dispose();
+      runwayReflector = null;
+      rippleSimulation?.texture.dispose();
+      rippleSimulation = null;
+      runwayScans?.marble.dispose();
+      runwayScans?.metal.dispose();
+      runwayScans?.granite.dispose();
+      runwayScans = null;
       for (const groupTarget of [atelierGroup, boutiqueGroup, runwayGroup]) {
         groupTarget.traverse((object) => {
           if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();

@@ -14,13 +14,15 @@
 - `src/garments-core.ts` — tailored garment blocks: `addTorso`, `addSleeves`, `addBottoms`, `addSkirt`, drapes, pockets, plackets, buttons/zippers, belts, embroidery, logos and shared caches.
 - `src/garments.ts` — 16 builders covering 18 garment categories with layered tailoring details; preserves `BuiltGarment`, `buildGarment`, `attachGarmentParts`, `detachGarment`, `buildStaticGarmentGroup`, `garmentBounds`, `geometryFingerprint`, `designPriceSuggestion`.
 - `src/fabrics.ts` — PBR fabric materials, 512 px procedural albedo/weave textures, normal maps and logo material.
-- `src/scene.ts` — atelier/boutique/runway 3D scenes, 360° studio cyclorama, PMREM studio environment, portrait/close-up cameras, luxury runway with single-draw-call shader-animated audience, photographer pit/backstage, cinematic camera, arrow-key model walk, thumbnail renderer, adaptive quality/context recovery.
+- `src/scene.ts` — atelier/boutique/runway 3D scenes, 360° studio cyclorama, PMREM studio environment, portrait/close-up cameras, photoscanned runway with planar `Reflector`, mirror-pool water rills, smoke volumes, planters, single-draw-call shader-animated audience, photographer pit/backstage, cinematic camera, arrow-key model walk, thumbnail renderer (uses non-CSM clones), adaptive quality/context recovery, composer render switch.
+- `src/effects.ts` — WebGL2 effects toolkit: material-hook pipeline, `CascadedShadows` (three-cascade CSM via `three/addons/csm`), clearcoat flake shader, steep parallax occlusion mapping, planar reflection hook, `RippleSimulation` + water shader, volumetric smoke raymarch, leaf translucency/foliage cards, `RunwayPostFX` composer (velocity mask per-object motion blur, heat haze, god rays).
 - `src/main.ts` — five-tab UI, compact mobile designer bottom sheets, camera view controls, save/load, service-worker registration.
 - `src/style.css` — desktop two-column layout plus mobile bottom-sheet layout at ≤960 px.
 - `public/models/facecap.glb`, `public/basis/` — bundled Three.js example face model (Face Cap) and KTX2 transcoder.
+- `public/textures/` — Poly Haven CC0 photoscanned PBR maps (`marble_01`, `metal_plate_02`, `granite_tile_02`; diff/nor_gl/rough/disp 1k JPGs) and attribution README used by the runway stage.
 - `test/*.ts` — 33 node:test suites.
-- `android/` — Capacitor 8.7.2 shell, versionName `0.4.2`, versionCode 6.
-- `docs/`, `artifacts/v0.4.2/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
+- `android/` — Capacitor 8.7.2 shell, versionName `0.5.0`, versionCode 7.
+- `docs/`, `artifacts/v0.5.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
 
 ## Invariants
 
@@ -29,9 +31,13 @@
 - Every garment is built from the shared `GarmentDesign` via the body frame and attached through `attachGarmentParts`; thumbnails, boutique, runway and simulation read the same design object.
 - Three.js is loaded through the lazy `scene-*.js` chunk; entry bundle must not import Three.js directly.
 - Face model geometries are shared and must not be disposed per character; owned materials/geometries are disposed through `ownMaterial`/`ownGeometry`.
-- Public assets required offline (`models/facecap.glb`, `basis/*`) live under `public/` and are copied into `dist/` and the Android bundle by Vite/Capacitor.
+- Public assets required offline (`models/facecap.glb`, `basis/*`, `textures/*`) live under `public/` and are copied into `dist/` and the Android bundle by Vite/Capacitor.
 - Cloth simulation works in character-local rig space; pinned rows are transformed relative to their anchor joint (`jointRelRig * (rest - anchor)`), colliders are rebuilt from joint matrices each frame, and only `lod === 'high'` characters simulate.
 - The runway audience is one `InstancedMesh` with custom instanced attributes (`aSkin/aHair/aOutfit/aAnim/aBody`) consumed by the shader patch; keep those attribute names aligned with `scene.ts`.
+- All built-in lit materials (`MeshStandardMaterial`/`MeshPhysicalMaterial`) in the main scene must go through `cascadedShadows.applyTo(root)` (`csmify`) whenever characters or garment groups are created, otherwise they would see the CSM cascade lights without the CSM shader branch. Thumbnails run in a separate renderer without CSM and rely on `getNonCSMClone`.
+- Material shader patches must be registered with `addShaderHook` (never by overwriting `onBeforeCompile` on a material already in the pipeline); CSM composition is handled by `CascadedShadows.enable`.
+- Layer convention on the runway: layer 0 = reflected scene (models, audience, portal, LED), layer 1 = reflection receivers and overlays excluded from the `Reflector` pass (marble deck, water rills, volumetric smoke). The main camera enables layer 1.
+- v0.5 effects (CSM, `Reflector`, ripple simulation, composer post FX, photoscanned textures) are WebGL2-only; WebGPU keeps the direct render path. Do not remove the `webglRenderer` guards.
 
 ## Verification
 

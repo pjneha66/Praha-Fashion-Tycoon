@@ -2,6 +2,26 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-12-26
+
+### Added
+
+- Photoscanned runway redesign: bundled Poly Haven CC0 1k PBR sets (`marble_01`, `metal_plate_02`, `granite_tile_02`) in `public/textures/`; new granite hall floor, steel-clad walls, polished marble deck with gold/onyx inlays, granite portal columns, brushed-metal arch/fins, steel-plate runway body, brass-trimmed mirror rills, backstage planters and smoke machines.
+- `src/effects.ts` WebGL2 effects toolkit and material-hook pipeline, with:
+  - Cascaded shadow maps (3 cascades, practical split, fade, per-quality map size) replacing the single key-light shadow in studio, boutique and runway; CSM composes with crowd and face shader patches, thumbnails use non-CSM clones.
+  - Clearcoat flake shader on the runway marble (per-cell clearcoat normal perturbation + micro-glints).
+  - Dynamic planar reflections (`Reflector` HDR target) sampled by the deck hook and the water shader, with Fresnel weighting and layer-based exclusion.
+  - Steep parallax occlusion mapping (12 layers + refinement) for steel-plate body, portal arch and granite columns.
+  - Ripple simulation (64×320 CPU wave solver + normal/height texture) in the mirror pools with ambient drops and pointer raycast drops.
+  - Truly volumetric smoke volumes (3D fbm density raymarch, jittered integration) in the pit, backstage and portal plumes.
+  - Leaf translucency hook and merged foliage frond cards for four planters.
+  - Cinematic composer pipeline: per-object motion blur (half-res velocity mask of runway models), heat haze distortion and screen-space god rays from the LED wall/spotlights.
+- Runway lighting rebalanced for the new stage; movement blur/god rays/heat haze tuned for desktop and portrait phone framing.
+
+### Changed
+
+- Android version `0.5.0` (code 7); service-worker cache v7; README, AGENTS, test/performance reports, release notes and screenshots updated; Graphify graph refreshed (868 nodes, 2,318 edges, 52 communities).
+
 ## [0.4.2] — 2026-12-26
 
 ### Fixed
