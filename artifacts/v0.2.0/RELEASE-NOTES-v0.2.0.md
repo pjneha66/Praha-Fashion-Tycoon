@@ -47,7 +47,7 @@ All files are attached to the GitHub release and included under `artifacts/v0.2.
 | --- | --- | --- | --- |
 | `PrahaFashionTycoon-v0.2.0-universal-debug.apk` | 5,202,639 bytes (5.0 MB) | Android Debug certificate, APK Signature Scheme v2 — installable for testing | `b2283bbebe25662970c165892a479a6a6d5b7a3cc6f069a974a5f771d704dafb` |
 | `PrahaFashionTycoon-v0.2.0-universal-release-unsigned.apk` | 3,903,270 bytes (3.7 MB) | **Unsigned** — release candidate; must be signed before production distribution | `19d34ed72c1d3b7c6725b3c0fa7891758692a6c9a0fe7f0600ae7e502a6543f4` |
-| `SHA256SUMS.txt` | 269 bytes | Checksum manifest | — |
+| `SHA256SUMS.txt` | 235 bytes | Checksum manifest | — |
 
 - Application label: **Praha Fashion Tycoon**
 - Package ID: `com.praha.fashiontycoon`
