@@ -1274,7 +1274,7 @@ export function addDrapedRibbon(
   pathPoints: THREE.Vector3[],
   width: number,
   material: THREE.Material,
-  options: { normal?: THREE.Vector3; kind?: GarmentPartKind; borderColor?: string; folds?: number; segments?: number; taper?: number } = {},
+  options: { normal?: THREE.Vector3; kind?: GarmentPartKind; borderColor?: string; folds?: number; segments?: number; taper?: number; simulate?: boolean } = {},
 ): THREE.Mesh | null {
   const normal = options.normal ?? new THREE.Vector3(0, 0, 1);
   const segments = options.segments ?? 36;
@@ -1303,7 +1303,8 @@ export function addDrapedRibbon(
   const geometry = gridGeometry(rows);
   if (geometry.getAttribute('position').count === 0) return null;
   const mesh = addPart(ctx, anchor, geometry, material, options.kind ?? 'drape');
-  if (options.borderColor) {
+  if (options.simulate) mesh.userData.clothSim = { rows: segments + 1, cols };
+  if (options.borderColor && !options.simulate) {
     const borderMat = threadMaterial(options.borderColor);
     for (const sideIndex of [0, cols - 1]) {
       const edge = rows.map((row) => row[sideIndex]!.clone().addScaledVector(normal, 0.002));

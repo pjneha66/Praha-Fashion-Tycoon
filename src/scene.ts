@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   appearanceSignature,
   defaultAppearance,
@@ -298,6 +299,59 @@ function flashTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+interface StudioEnvironment {
+  texture: THREE.Texture;
+  dispose(): void;
+}
+
+/**
+ * Pre-filtered studio lighting environment (PMREM). Built from a tiny procedural room with
+ * emissive softboxes so PBR materials (skin, hair, leather, silk, satin, eyes) receive
+ * realistic soft reflections instead of flat uniform ambient light.
+ */
+function createStudioEnvironment(renderer: THREE.WebGLRenderer): StudioEnvironment | null {
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    const geometries: THREE.BufferGeometry[] = [];
+    const materials: THREE.Material[] = [];
+    const addMat = (color: THREE.ColorRepresentation, intensity: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial => {
+      const material = new THREE.MeshBasicMaterial({ color, side });
+      material.color.multiplyScalar(intensity);
+      materials.push(material);
+      return material;
+    };
+    const addBox = (w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0): void => {
+      const geometry = new THREE.BoxGeometry(w, h, d);
+      geometries.push(geometry);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, 0);
+      envScene.add(mesh);
+    };
+    // Neutral studio shell
+    addBox(18, 11, 18, addMat('#77736c', 0.85, THREE.BackSide), 0, 4.4, 0);
+    addBox(18, 0.2, 18, addMat('#4a4640', 0.9), 0, -0.6, 0);
+    // Softboxes: large overhead key, warm left key, cool right fill, narrow back rim
+    addBox(7, 0.2, 6.5, addMat('#fff4e4', 6.2), 0, 7.0, 0.6);
+    addBox(0.2, 4.6, 5.0, addMat('#ffe9cf', 4.8), -8.2, 2.8, 2.2, 0, 0.36);
+    addBox(0.2, 3.6, 4.2, addMat('#d9e7ff', 2.4), 8.2, 2.3, 1.6, 0, -0.4);
+    addBox(4.5, 0.2, 0.4, addMat('#ffd7ae', 4.2), 0.5, 5.2, -8.4);
+    addBox(1.6, 0.16, 1.2, addMat('#fff8f0', 2.6), 2.6, 4.6, 5.8);
+    const target = pmrem.fromScene(envScene, 0.035);
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    pmrem.dispose();
+    return {
+      texture: target.texture,
+      dispose() { target.dispose(); },
+    };
+  } catch (error) {
+    console.warn('Studio environment generation failed; falling back to gradient environment.', error);
+    return null;
+  }
+}
+
 function environmentTexture(): THREE.CanvasTexture {
   const { canvas, ctx } = makeCanvas(256, 128);
   const gradient = ctx.createLinearGradient(0, 0, 0, 128);
@@ -363,7 +417,16 @@ function seededRandom(seed: number): () => number {
 // ---------------------------------------------------------------------------
 
 let thumbnailRenderer: THREE.WebGLRenderer | null = null;
+let thumbnailEnvironment: StudioEnvironment | null = null;
 const thumbnailCache = new Map<string, string>();
+
+function getThumbnailEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  if (!thumbnailEnvironment) {
+    const created = createStudioEnvironment(renderer);
+    thumbnailEnvironment = created;
+  }
+  return thumbnailEnvironment ? thumbnailEnvironment.texture : environmentTexture();
+}
 
 export function renderDesignThumbnail(
   designInput: GarmentDesign,
@@ -395,6 +458,8 @@ export function renderDesignThumbnail(
     renderer.setSize(width, height, false);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#e9e5de');
+    scene.environment = getThumbnailEnvironment(renderer);
+    scene.environmentIntensity = 0.45;
     const camera = new THREE.PerspectiveCamera(27, width / height, 0.1, 30);
     camera.position.set(0.72, 1.15, 4.35);
     camera.lookAt(0, 0.93, 0);
@@ -456,6 +521,8 @@ export function renderDesignThumbnail(
 }
 
 export function disposeThumbnailRenderer(): void {
+  thumbnailEnvironment?.dispose();
+  thumbnailEnvironment = null;
   thumbnailRenderer?.dispose();
   thumbnailRenderer = null;
   thumbnailCache.clear();
@@ -478,9 +545,11 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   canvas.style.touchAction = 'none';
   host.append(canvas);
 
+  const crowdTime = { value: 0 };
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#e8e4dc');
-  const envTexture = environmentTexture();
+  const studioEnv = renderer instanceof THREE.WebGLRenderer ? createStudioEnvironment(renderer) : null;
+  const envTexture = studioEnv ? studioEnv.texture : environmentTexture();
   scene.environment = envTexture;
   scene.environmentIntensity = 0.45;
 
@@ -896,111 +965,219 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         }
       }
     }
-    // Chairs: seat, back, armrests, legs as instanced pieces
-    const chairSeatGeo = new THREE.BoxGeometry(0.46, 0.07, 0.44);
-    const chairBackGeo = new THREE.BoxGeometry(0.46, 0.5, 0.07);
-    const chairArmGeo = new THREE.BoxGeometry(0.045, 0.24, 0.4);
-    const chairLegGeo = new THREE.BoxGeometry(0.035, 0.4, 0.035);
-    const chairMat = envMaterial('#25212a', 0.78, 0.05);
-    const seatMesh = new THREE.InstancedMesh(chairSeatGeo, chairMat, totalSeats);
-    const backMesh = new THREE.InstancedMesh(chairBackGeo, chairMat, totalSeats);
-    const armMesh = new THREE.InstancedMesh(chairArmGeo, chairMat, totalSeats * 2);
-    const legMesh = new THREE.InstancedMesh(chairLegGeo, envMaterial('#15171c', 0.6, 0.4), totalSeats * 4);
-
-    // Audience body shapes built from sculpted loft geometry (local space facing +z)
-    const torsoGeo = loftGeometry([
-      { y: 0.56, rx: 0.19, rz: 0.15 }, { y: 0.72, rx: 0.16, rz: 0.12 }, { y: 0.92, rx: 0.18, rz: 0.125 },
-      { y: 1.06, rx: 0.205, rz: 0.115 }, { y: 1.11, rx: 0.12, rz: 0.09 },
-    ], { segments: 12 });
-    const neckGeo = new THREE.CylinderGeometry(0.036, 0.042, 0.11, 8);
-    const headGeo = new THREE.SphereGeometry(1, 12, 10);
-    const hairCapGeo = new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
-    const bunGeo = new THREE.SphereGeometry(0.055, 8, 6);
-    const lapGeo = loftGeometry([{ y: 0.52, rx: 0.19, rz: 0.22 }, { y: 0.66, rx: 0.17, rz: 0.19 }], { segments: 10 });
-    const shoeGeo = new THREE.BoxGeometry(0.09, 0.07, 0.19);
-    const handGeo = new THREE.SphereGeometry(0.045, 8, 6);
-    const armGeo = new THREE.CapsuleGeometry(0.04, 0.25, 4, 8);
-    const torsoMesh = new THREE.InstancedMesh(torsoGeo, envMaterial('#ffffff', 0.82), totalSeats);
-    const neckMesh = new THREE.InstancedMesh(neckGeo, envMaterial('#ffffff', 0.62), totalSeats);
-    const headMesh = new THREE.InstancedMesh(headGeo, envMaterial('#ffffff', 0.62), totalSeats);
-    const hairMesh = new THREE.InstancedMesh(hairCapGeo, envMaterial('#ffffff', 0.55), totalSeats);
-    const bunMesh = new THREE.InstancedMesh(bunGeo, envMaterial('#ffffff', 0.55), totalSeats);
-    const lapMesh = new THREE.InstancedMesh(lapGeo, envMaterial('#ffffff', 0.84), totalSeats);
-    const shoeMesh = new THREE.InstancedMesh(shoeGeo, envMaterial('#ffffff', 0.55), totalSeats * 2);
-    const armInstanced = new THREE.InstancedMesh(armGeo, envMaterial('#ffffff', 0.8), totalSeats * 2);
-    const handInstanced = new THREE.InstancedMesh(handGeo, envMaterial('#ffffff', 0.62), totalSeats * 2);
-
+    // One draw call for the whole audience: every seated figure and chair is merged into a
+    // single geometry with per-vertex part ids; colours, builds, clapping and head turns are
+    // driven per instance in the vertex/fragment shaders via packed instanced attributes.
+    const audienceParts: THREE.BufferGeometry[] = [];
+    const pushCrowdPart = (
+      geometry: THREE.BufferGeometry,
+      partId: number,
+      x: number,
+      y: number,
+      z: number,
+      sx = 1,
+      sy = 1,
+      sz = 1,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+    ): void => {
+      const baked = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+      for (const name of Object.keys(baked.attributes)) {
+        if (name !== 'position' && name !== 'normal') baked.deleteAttribute(name);
+      }
+      const matrix4 = new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+        new THREE.Vector3(sx, sy, sz),
+      );
+      baked.applyMatrix4(matrix4);
+      const vertexCount = baked.getAttribute('position').count;
+      baked.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(vertexCount).fill(partId), 1));
+      audienceParts.push(baked);
+    };
+    {
+      // Part ids: 0 chair, 1 neck (skin), 2 hair cap, 3 outfit, 4 head (skin), 5/6 arms (outfit),
+      // 7/8 hands (skin), 9 shoes, 10 bun (hair)
+      const chairSeatGeo = new THREE.BoxGeometry(0.46, 0.07, 0.44);
+      const chairBackGeo = new THREE.BoxGeometry(0.46, 0.5, 0.07);
+      const chairArmGeo = new THREE.BoxGeometry(0.045, 0.24, 0.4);
+      const chairLegGeo = new THREE.BoxGeometry(0.035, 0.4, 0.035);
+      pushCrowdPart(chairSeatGeo, 0, 0, 0.46, 0);
+      pushCrowdPart(chairBackGeo, 0, 0, 0.76, -0.2);
+      pushCrowdPart(chairArmGeo, 0, -0.25, 0.58, 0);
+      pushCrowdPart(chairArmGeo, 0, 0.25, 0.58, 0);
+      for (const lx of [-0.19, 0.19]) {
+        for (const lz of [-0.18, 0.18]) pushCrowdPart(chairLegGeo, 0, lx, 0.2, lz);
+      }
+      const torsoGeo = loftGeometry([
+        { y: 0.56, rx: 0.19, rz: 0.15 }, { y: 0.72, rx: 0.16, rz: 0.12 }, { y: 0.92, rx: 0.18, rz: 0.125 },
+        { y: 1.06, rx: 0.205, rz: 0.115 }, { y: 1.11, rx: 0.12, rz: 0.09 },
+      ], { segments: 12 });
+      const neckGeo = new THREE.CylinderGeometry(0.036, 0.042, 0.11, 8);
+      const headGeo = new THREE.SphereGeometry(1, 12, 10);
+      const hairCapGeo = new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
+      const bunGeo = new THREE.SphereGeometry(0.055, 8, 6);
+      const lapGeo = loftGeometry([{ y: 0.52, rx: 0.19, rz: 0.22 }, { y: 0.66, rx: 0.17, rz: 0.19 }], { segments: 10 });
+      const shoeGeo = new THREE.BoxGeometry(0.09, 0.07, 0.19);
+      const handGeo = new THREE.SphereGeometry(0.045, 8, 6);
+      const armGeo = new THREE.CapsuleGeometry(0.04, 0.25, 4, 8);
+      pushCrowdPart(torsoGeo, 3, 0, 0, -0.03);
+      pushCrowdPart(lapGeo, 3, 0, 0, 0.18, 1, 1, 1.1);
+      pushCrowdPart(neckGeo, 1, 0, 1.12, -0.02);
+      pushCrowdPart(headGeo, 4, 0, 1.255, 0.015, 0.108, 0.1145, 0.1058);
+      pushCrowdPart(hairCapGeo, 2, 0, 1.28, 0, 0.1166, 0.1134, 0.1102, -0.19, 0, 0);
+      pushCrowdPart(bunGeo, 10, 0, 1.31, -0.115, 1, 1, 0.9);
+      for (const sideSign of [-1, 1]) {
+        const leftSide = sideSign < 0;
+        pushCrowdPart(armGeo, leftSide ? 5 : 6, sideSign * 0.25, 0.73, 0.08, 1, 1, 1, 0.55, 0, sideSign * 0.16);
+        pushCrowdPart(handGeo, leftSide ? 7 : 8, sideSign * 0.17, 0.57, 0.29);
+        pushCrowdPart(shoeGeo, 9, sideSign * 0.14, 0.12, 0.46);
+      }
+      for (const geo of [chairSeatGeo, chairBackGeo, chairArmGeo, chairLegGeo, torsoGeo, neckGeo, headGeo, hairCapGeo, bunGeo, lapGeo, shoeGeo, handGeo, armGeo]) geo.dispose();
+    }
+    const audienceGeometry = mergeGeometries(audienceParts, false);
+    for (const part of audienceParts) part.dispose();
+    const audienceSkin = new Float32Array(totalSeats * 3);
+    const audienceHair = new Float32Array(totalSeats * 3);
+    const audienceOutfit = new Float32Array(totalSeats * 3);
+    const audienceAnim = new Float32Array(totalSeats * 4);
+    const audienceBody = new Float32Array(totalSeats * 4);
     const clothingPalette = ['#2d313c', '#493e4a', '#34444b', '#58483e', '#272b36', '#5a3f49', '#344a44', '#6b5a45', '#23262e', '#7c6a56'];
     const skinPalette = ['#ecc8ad', '#d9a37e', '#bb8160', '#986247', '#7a4d38', '#583a2d'];
     const hairPalette = ['#241b17', '#3a281e', '#5b3a26', '#17181c', '#7d6b58', '#9b8b76'];
-    const matrix = new THREE.Matrix4();
-    const quat = new THREE.Quaternion();
-    const pos = new THREE.Vector3();
-    const scale = new THREE.Vector3(1, 1, 1);
-    const random = seededRandom(1913);
-    const chairSeatColor = new THREE.Color('#27242d');
+    const audienceMatrix = new THREE.Matrix4();
+    const audienceQuat = new THREE.Quaternion();
+    const audiencePos = new THREE.Vector3();
+    const audienceScale = new THREE.Vector3(1, 1, 1);
+    const audienceRandom = seededRandom(1913);
     positions.forEach((entry, index) => {
-      const rotQ = quat.clone().setFromEuler(new THREE.Euler(0, entry.rot, 0));
-      const local = (lx: number, ly: number, lz: number): THREE.Vector3 => {
-        const v = new THREE.Vector3(lx, ly, lz).applyQuaternion(rotQ);
-        return new THREE.Vector3(entry.x + v.x, entry.y + ly, entry.z + v.z);
-      };
-      const place = (mesh: THREE.InstancedMesh, instance: number, lx: number, ly: number, lz: number, sx = 1, sy = 1, sz = 1, extraRot?: THREE.Euler): void => {
-        const localPos = local(lx, ly, lz);
-        const q = extraRot ? rotQ.clone().multiply(new THREE.Quaternion().setFromEuler(extraRot)) : rotQ;
-        matrix.compose(localPos, q, scale.set(sx, sy, sz));
-        mesh.setMatrixAt(instance, matrix);
-      };
-      // Chair
-      place(seatMesh, index, 0, 0.46, 0, 1, 1, 1);
-      place(backMesh, index, 0, 0.76, -0.2, 1, 1, 1);
-      place(armMesh, index * 2, -0.25, 0.58, 0, 1, 1, 1);
-      place(armMesh, index * 2 + 1, 0.25, 0.58, 0, 1, 1, 1);
-      const legOffsets: Array<[number, number]> = [[-0.19, -0.18], [0.19, -0.18], [-0.19, 0.18], [0.19, 0.18]];
-      legOffsets.forEach(([lx, lz], legIndex) => place(legMesh, index * 4 + legIndex, lx, 0.2, lz, 1, 1, 1));
-      // Seated person
-      const skin = new THREE.Color(skinPalette[Math.floor(random() * skinPalette.length)]!);
-      const cloth = new THREE.Color(clothingPalette[Math.floor(random() * clothingPalette.length)]!);
-      const hair = new THREE.Color(hairPalette[Math.floor(random() * hairPalette.length)]!);
-      const female = random() > 0.5;
-      torsoMesh.setColorAt(index, cloth);
-      neckMesh.setColorAt(index, skin);
-      headMesh.setColorAt(index, skin);
-      hairMesh.setColorAt(index, hair);
-      bunMesh.setColorAt(index, hair);
-      lapMesh.setColorAt(index, cloth.clone().offsetHSL(0, 0, -0.04));
-      shoeMesh.setColorAt(index * 2, new THREE.Color('#1c1b1d'));
-      shoeMesh.setColorAt(index * 2 + 1, new THREE.Color('#1c1b1d'));
-      armInstanced.setColorAt(index * 2, cloth);
-      armInstanced.setColorAt(index * 2 + 1, cloth);
-      handInstanced.setColorAt(index * 2, skin);
-      handInstanced.setColorAt(index * 2 + 1, skin);
-      place(torsoMesh, index, 0, 0, -0.03, female ? 0.93 : 1.05, 1, 1);
-      place(neckMesh, index, 0, 1.12, -0.02);
-      const headScale = 0.105 + random() * 0.012;
-      place(headMesh, index, 0, 1.255, 0.015, headScale, headScale * 1.06, headScale * 0.98);
-      place(hairMesh, index, 0, 1.28, 0.0, headScale * 1.08, headScale * 1.05, headScale * 1.02, new THREE.Euler(-0.19, 0, 0));
-      if (female || random() > 0.7) {
-        place(bunMesh, index, 0, 1.31, -0.115, female ? 1 : 0.5, female ? 1 : 0.35, female ? 0.9 : 0.5);
-      } else {
-        place(bunMesh, index, 0, -10, -10, 0.001, 0.001, 0.001);
-      }
-      place(lapMesh, index, 0, 0, 0.18, female ? 0.92 : 1.02, 1, 1.1);
-      for (const sideSign of [-1, 1]) {
-        const armIndex = index * 2 + (sideSign < 0 ? 0 : 1);
-        place(armInstanced, armIndex, sideSign * 0.25, 0.73, 0.08, 1, 1, 1, new THREE.Euler(0.55, 0, sideSign * 0.16));
-        place(handInstanced, armIndex, sideSign * 0.17, 0.57, 0.29, 1, 1, 1);
-        place(shoeMesh, index * 2 + (sideSign < 0 ? 0 : 1), sideSign * 0.14, 0.12, 0.46, 1, 1, 1);
-      }
+      audienceQuat.setFromEuler(new THREE.Euler(0, entry.rot, 0));
+      audiencePos.set(entry.x, entry.y, entry.z);
+      audienceMatrix.compose(audiencePos, audienceQuat, audienceScale);
+      const skin = new THREE.Color(skinPalette[Math.floor(audienceRandom() * skinPalette.length)]!);
+      const cloth = new THREE.Color(clothingPalette[Math.floor(audienceRandom() * clothingPalette.length)]!);
+      const hair = new THREE.Color(hairPalette[Math.floor(audienceRandom() * hairPalette.length)]!);
+      audienceSkin.set([skin.r, skin.g, skin.b], index * 3);
+      audienceHair.set([hair.r, hair.g, hair.b], index * 3);
+      audienceOutfit.set([cloth.r, cloth.g, cloth.b], index * 3);
+      const female = audienceRandom() > 0.5;
+      const claps = audienceRandom() < 0.34;
+      audienceAnim.set([
+        audienceRandom(),
+        claps ? 0.4 + audienceRandom() * 0.45 : 0,
+        audienceRandom() * 2 - 1,
+        0.95 + audienceRandom() * 0.1,
+      ], index * 4);
+      const hasBun = female || audienceRandom() > 0.72;
+      audienceBody.set([
+        female ? 0.93 : 1.05,
+        hasBun ? (female ? 1 : 0.62) : 0,
+        audienceRandom(),
+        0,
+      ], index * 4);
     });
-    for (const mesh of [seatMesh, backMesh, armMesh, legMesh, torsoMesh, neckMesh, headMesh, hairMesh, bunMesh, lapMesh, shoeMesh, armInstanced, handInstanced]) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      runwayGroup.add(mesh);
+    audienceGeometry.setAttribute('aSkin', new THREE.InstancedBufferAttribute(audienceSkin, 3));
+    audienceGeometry.setAttribute('aHair', new THREE.InstancedBufferAttribute(audienceHair, 3));
+    audienceGeometry.setAttribute('aOutfit', new THREE.InstancedBufferAttribute(audienceOutfit, 3));
+    audienceGeometry.setAttribute('aAnim', new THREE.InstancedBufferAttribute(audienceAnim, 4));
+    audienceGeometry.setAttribute('aBody', new THREE.InstancedBufferAttribute(audienceBody, 4));
+    const crowdMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0 });
+    crowdMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uCrowdTime = crowdTime;
+      shader.uniforms.uChairColor = { value: new THREE.Color('#27242d') };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>
+attribute float aPart;
+attribute vec3 aSkin;
+attribute vec3 aHair;
+attribute vec3 aOutfit;
+attribute vec4 aAnim;
+attribute vec4 aBody;
+uniform float uCrowdTime;
+varying float vCrowdPart;
+varying vec3 vCrowdSkin;
+varying vec3 vCrowdHair;
+varying vec3 vCrowdOutfit;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+vCrowdPart = aPart;
+vCrowdSkin = aSkin;
+vCrowdHair = aHair;
+vCrowdOutfit = aOutfit;
+float crowdT = uCrowdTime * (0.6 + fract(aAnim.x) * 0.55) + aAnim.x * 41.0;
+bool crowdChair = aPart < 0.5;
+bool crowdHead = (aPart > 3.5 && aPart < 4.5);
+bool crowdHairPart = (aPart > 1.5 && aPart < 2.5) || aPart > 9.5;
+bool crowdBun = aPart > 9.5;
+if (!crowdChair) {
+  transformed.x *= aBody.x;
+  transformed.y += sin(crowdT * 1.35) * 0.0045 + sin(crowdT * 0.9 + 1.7) * 0.0025;
+  if (crowdBun && aBody.y < 0.5) {
+    transformed = vec3(0.0, -40.0, 0.0);
+  }
+  if (crowdHead || crowdHairPart) {
+    if (!crowdBun || aBody.y >= 0.5) {
+      vec3 headPivot = vec3(0.0, 1.255, 0.0);
+      transformed = headPivot + (transformed - headPivot) * aAnim.w;
+      float yaw = aAnim.z * sin(crowdT * 0.58) * 0.26;
+      float cy = cos(yaw);
+      float sy = sin(yaw);
+      vec2 headRel = vec2(transformed.x, transformed.z + 0.02);
+      transformed.x = headRel.x * cy + headRel.y * sy;
+      transformed.z = (-headRel.x * sy + headRel.y * cy) - 0.02;
     }
-    seatMesh.setColorAt(0, chairSeatColor);
+  }
+  if (aPart > 4.5 && aPart < 8.5) {
+    float clap = aAnim.y * (0.5 + 0.5 * sin(crowdT * 6.2));
+    bool leftSide = (aPart > 4.5 && aPart < 5.5) || (aPart > 6.5 && aPart < 7.5);
+    float sideSign = leftSide ? -1.0 : 1.0;
+    vec3 shoulder = vec3(sideSign * 0.25, 0.86, 0.02);
+    vec3 rel = transformed - shoulder;
+    float lift = -clap * 0.5;
+    float cx = cos(lift);
+    float sx = sin(lift);
+    rel = vec3(rel.x, rel.y * cx - rel.z * sx, rel.y * sx + rel.z * cx);
+    float inward = leftSide ? clap * 0.4 : -clap * 0.4;
+    float cz = cos(inward);
+    float sz = sin(inward);
+    rel = vec3(rel.x * cz - rel.y * sz, rel.x * sz + rel.y * cz, rel.z);
+    transformed = shoulder + rel;
+  }
+}`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+uniform vec3 uChairColor;
+varying float vCrowdPart;
+varying vec3 vCrowdSkin;
+varying vec3 vCrowdHair;
+varying vec3 vCrowdOutfit;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+vec3 crowdColor = vCrowdOutfit;
+if (vCrowdPart < 0.5) crowdColor = uChairColor;
+else if (vCrowdPart < 1.5) crowdColor = vCrowdSkin;
+else if (vCrowdPart < 2.5) crowdColor = vCrowdHair;
+else if (vCrowdPart < 3.5) crowdColor = vCrowdOutfit;
+else if (vCrowdPart < 4.5) crowdColor = vCrowdSkin;
+else if (vCrowdPart < 6.5) crowdColor = vCrowdOutfit;
+else if (vCrowdPart < 8.5) crowdColor = vCrowdSkin;
+else if (vCrowdPart < 9.5) crowdColor = vec3(0.014, 0.013, 0.015);
+else crowdColor = vCrowdHair;
+diffuseColor.rgb = crowdColor;`);
+    };
+    crowdMaterial.customProgramCacheKey = () => 'runway-crowd-v1';
+    const audienceMesh = new THREE.InstancedMesh(audienceGeometry, crowdMaterial, totalSeats);
+    positions.forEach((entry, index) => {
+      audienceQuat.setFromEuler(new THREE.Euler(0, entry.rot, 0));
+      audiencePos.set(entry.x, entry.y, entry.z);
+      audienceMatrix.compose(audiencePos, audienceQuat, audienceScale.set(1, 1, 1));
+      audienceMesh.setMatrixAt(index, audienceMatrix);
+    });
+    audienceMesh.instanceMatrix.needsUpdate = true;
+    audienceMesh.castShadow = false;
+    audienceMesh.receiveShadow = true;
+    audienceMesh.frustumCulled = false;
+    audienceMesh.name = 'runway-audience';
+    runwayGroup.add(audienceMesh);
 
     // Photographer pit: tripods, cameras, flash units and press barrier
     for (let i = 0; i < 6; i++) {
@@ -1385,6 +1562,64 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   let paused = false;
   let contextLost = false;
   let disposed = false;
+  const atelierKeys = { up: false, down: false, left: false, right: false };
+  let atelierPose: AnimationClipId = 'pose';
+  let atelierWalking = false;
+
+  function resetAtelierKeys(): void {
+    atelierKeys.up = false;
+    atelierKeys.down = false;
+    atelierKeys.left = false;
+    atelierKeys.right = false;
+  }
+
+  function onAtelierKeyDown(event: KeyboardEvent): void {
+    if (mode !== 'atelier' || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+    if (event.key === 'ArrowUp') { atelierKeys.up = true; event.preventDefault(); }
+    else if (event.key === 'ArrowDown') { atelierKeys.down = true; event.preventDefault(); }
+    else if (event.key === 'ArrowLeft') { atelierKeys.left = true; event.preventDefault(); }
+    else if (event.key === 'ArrowRight') { atelierKeys.right = true; event.preventDefault(); }
+  }
+
+  function onAtelierKeyUp(event: KeyboardEvent): void {
+    if (event.key === 'ArrowUp') atelierKeys.up = false;
+    else if (event.key === 'ArrowDown') atelierKeys.down = false;
+    else if (event.key === 'ArrowLeft') atelierKeys.left = false;
+    else if (event.key === 'ArrowRight') atelierKeys.right = false;
+  }
+
+  function stepAtelierWalk(delta: number): void {
+    const character = atelierCharacter;
+    if (!character) return;
+    const anyKey = atelierKeys.up || atelierKeys.down || atelierKeys.left || atelierKeys.right;
+    if (!anyKey) {
+      if (atelierWalking) {
+        atelierWalking = false;
+        character.setClip(atelierPose, 0.35);
+      }
+      return;
+    }
+    if (atelierPhotoMode || mode !== 'atelier') return;
+    if (!atelierWalking) {
+      atelierWalking = true;
+      character.setClip('walk', 0.25);
+    }
+    const root = character.root;
+    const turn = (atelierKeys.left ? 1 : 0) - (atelierKeys.right ? 1 : 0);
+    if (turn !== 0) root.rotation.y += turn * delta * 2.3;
+    const move = (atelierKeys.up ? 1 : 0) - (atelierKeys.down ? 1 : 0);
+    if (move !== 0) {
+      const reach = 0.58 * delta * move;
+      root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(root.rotation.y) * reach, -1.55, 1.55);
+      root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(root.rotation.y) * reach, -1.15, 1.3);
+    }
+  }
+
+  window.addEventListener('keydown', onAtelierKeyDown);
+  window.addEventListener('keyup', onAtelierKeyUp);
+  window.addEventListener('blur', resetAtelierKeys);
 
   function disposeAtelierCharacter(): void {
     if (atelierCharacter) {
@@ -1404,6 +1639,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     atelierCameraView = options.cameraView ?? atelierCameraView;
     atelierAutoRotate = options.autoRotate ?? atelierAutoRotate;
     atelierPhotoMode = options.photoMode ?? atelierPhotoMode;
+    if (options.pose) atelierPose = options.pose;
     const appearance = normalizeAppearance(options.appearance);
     const design = normalizeDesign(options.design);
     const appearanceSig = appearanceSignature(appearance);
@@ -1413,6 +1649,8 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         outfit: design, clip: options.pose ?? 'pose', expression: options.expression ?? 'neutral', lod: 'high',
       });
       atelierCharacter.root.position.set(0, 0, 0);
+      atelierCharacter.root.rotation.y = 0;
+      atelierWalking = false;
       atelierGroup.add(atelierCharacter.root);
       atelierAppearanceSig = appearanceSig;
       atelierDesignSig = designSignature(design);
@@ -1422,7 +1660,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         atelierCharacter.setOutfit(design);
         atelierDesignSig = designSig;
       }
-      if (options.pose && options.pose !== atelierCharacter.clip) atelierCharacter.setClip(options.pose, 0.3);
+      if (options.pose && !atelierWalking && options.pose !== atelierCharacter.clip) atelierCharacter.setClip(options.pose, 0.3);
       if (options.expression) atelierCharacter.setExpression(options.expression);
     }
     atelierProps.visible = false;
@@ -1550,6 +1788,8 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
 
   function setModeInternal(nextMode: SceneMode): void {
     mode = nextMode;
+    resetAtelierKeys();
+    atelierWalking = false;
     atelierGroup.visible = mode === 'atelier';
     boutiqueGroup.visible = mode === 'boutique';
     runwayGroup.visible = mode === 'runway';
@@ -1675,7 +1915,9 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     const delta = Math.max(0.001, Math.min(0.06, rawDelta));
     lastRenderTime = now;
     residentTime += delta;
+    crowdTime.value = residentTime;
     if (mode === 'atelier') {
+      stepAtelierWalk(delta);
       atelierCharacter?.update(delta);
       controls.update();
     } else if (mode === 'boutique') {
@@ -1865,6 +2107,9 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       disposed = true;
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
+      window.removeEventListener('keydown', onAtelierKeyDown);
+      window.removeEventListener('keyup', onAtelierKeyUp);
+      window.removeEventListener('blur', resetAtelierKeys);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
@@ -1883,6 +2128,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       scene.environment = null;
       scene.background = null;
       envTexture.dispose();
+      studioEnv?.dispose();
       for (const texture of ownedTextures) texture.dispose();
       for (const material of ownedMaterials) material.dispose();
       materialCache.clear();

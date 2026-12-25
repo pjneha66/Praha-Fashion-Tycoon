@@ -7,18 +7,20 @@
 - `src/save.ts` — IndexedDB/localStorage persistence with v1/v2 normalization (schema version 2).
 - `src/body.ts` — `bodyFrame()` proportions retuned in v0.3 (1.8 m base); appearance options, labels, defaults.
 - `src/character.ts` — procedural skinned character: continuous lofted body/arms/legs, hands, footwear, accessories, hair engine, 10 `AnimationMixer` clips, two-bone arm IK and foot-lock IK, morph-target expression control for the scanned face.
-- `src/faceModel.ts` — loads `public/models/facecap.glb` (GLTF + Meshopt + KTX2 via `public/basis/`), normalises it by eye distance and exposes shared geometries + 52 ARKit blendshape names. Falls back to the procedural head if loading fails.
+- `src/faceModel.ts` — loads `public/models/facecap.glb` (GLTF + Meshopt + KTX2 via `public/basis/`), normalises it by eye distance and exposes shared geometries, eye centres/radius, mean texture luminance and 52 ARKit blendshape names. Falls back to the procedural head if loading fails.
+- `src/cloth.ts` — Verlet/PBD cloth panels (`ClothPanel`) for draped garment parts; pinned rows, constraints, wind, gravity and capsule collisions; `CharacterInstance` steps panels in `update()` for high-LOD characters.
+- `public/models/README.md`, `public/basis/` — bundled Face Cap head model and KTX2 transcoder.
 - `src/garment-geometry.ts` — loft/ribbon/grid helpers, `deformNeckline` (reprojects lowered vertices onto the garment surface via a radius callback), surface math and geometry counts.
 - `src/garments-core.ts` — tailored garment blocks: `addTorso`, `addSleeves`, `addBottoms`, `addSkirt`, drapes, pockets, plackets, buttons/zippers, belts, embroidery, logos and shared caches.
 - `src/garments.ts` — 16 builders covering 18 garment categories with layered tailoring details; preserves `BuiltGarment`, `buildGarment`, `attachGarmentParts`, `detachGarment`, `buildStaticGarmentGroup`, `garmentBounds`, `geometryFingerprint`, `designPriceSuggestion`.
 - `src/fabrics.ts` — PBR fabric materials, 512 px procedural albedo/weave textures, normal maps and logo material.
-- `src/scene.ts` — atelier/boutique/runway 3D scenes, 360° studio cyclorama, portrait/close-up cameras, luxury runway with instanced audience/photographers/backstage, cinematic camera, thumbnail renderer, adaptive quality/context recovery.
+- `src/scene.ts` — atelier/boutique/runway 3D scenes, 360° studio cyclorama, PMREM studio environment, portrait/close-up cameras, luxury runway with single-draw-call shader-animated audience, photographer pit/backstage, cinematic camera, arrow-key model walk, thumbnail renderer, adaptive quality/context recovery.
 - `src/main.ts` — five-tab UI, compact mobile designer bottom sheets, camera view controls, save/load, service-worker registration.
 - `src/style.css` — desktop two-column layout plus mobile bottom-sheet layout at ≤960 px.
 - `public/models/facecap.glb`, `public/basis/` — bundled Three.js example face model (Face Cap) and KTX2 transcoder.
 - `test/*.ts` — 33 node:test suites.
-- `android/` — Capacitor 8.7.2 shell, versionName `0.3.0`, versionCode 3.
-- `docs/`, `artifacts/v0.3.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
+- `android/` — Capacitor 8.7.2 shell, versionName `0.4.0`, versionCode 4.
+- `docs/`, `artifacts/v0.4.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
 
 ## Invariants
 
@@ -28,6 +30,8 @@
 - Three.js is loaded through the lazy `scene-*.js` chunk; entry bundle must not import Three.js directly.
 - Face model geometries are shared and must not be disposed per character; owned materials/geometries are disposed through `ownMaterial`/`ownGeometry`.
 - Public assets required offline (`models/facecap.glb`, `basis/*`) live under `public/` and are copied into `dist/` and the Android bundle by Vite/Capacitor.
+- Cloth simulation works in character-local rig space; pinned rows are transformed relative to their anchor joint (`jointRelRig * (rest - anchor)`), colliders are rebuilt from joint matrices each frame, and only `lod === 'high'` characters simulate.
+- The runway audience is one `InstancedMesh` with custom instanced attributes (`aSkin/aHair/aOutfit/aAnim/aBody`) consumed by the shader patch; keep those attribute names aligned with `scene.ts`.
 
 ## Verification
 

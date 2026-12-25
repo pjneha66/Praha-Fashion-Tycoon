@@ -1,4 +1,4 @@
-const CACHE_NAME = 'praha-fashion-tycoon-shell-v3';
+const CACHE_NAME = 'praha-fashion-tycoon-shell-v4';
 const CACHE_PREFIX = 'praha-fashion-tycoon-shell-';
 
 self.addEventListener('install', (event) => {

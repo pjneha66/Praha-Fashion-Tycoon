@@ -1,28 +1,27 @@
-# Performance report — v0.3.0
+# Performance report — v0.4.0
 
-Measurements were taken on this Mac in the shared Chromium browser (WebGL2 fallback) at a 1280×800 viewport and on the 393×852 phone viewport. They are indicative only, not benchmarks for Android hardware.
+Measurements from the shared Chromium browser on this Mac (WebGL2 fallback), 1280×800 desktop and 393×852 phone viewport. Indicative only; not Android hardware benchmarks.
 
 ## Measured
 
 | Scenario | Result |
 | --- | --- |
-| Atelier / Runway desktop preview (v0.3 build) | 56–60 FPS reported by the in-app diagnostics |
-| Phone viewport (393×852) | Renders the stage above the bottom sheet; no console errors on load |
-| Initial load | No console output or errors; face model + KTX2 transcoder fetched from local assets |
-| Android APK | Debug 5.81 MB, release unsigned 4.47 MB; no native ABI libraries |
+| Atelier preview (v0.4 build) | 60 FPS reported by in-app diagnostics |
+| Runway preview with single-draw-call crowd | 60 FPS reported |
+| Initial load | No console errors; face model + KTX2 transcoder + PMREM environment generated once |
+| Android APK | Debug 5.81 MB, release unsigned 4.48 MB (no native ABI libraries) |
 
-## Optimisations in the v0.3 build
+## Optimisations in v0.4.0
 
-- Three.js remains lazy-loaded in the `scene-*.js` chunk (entry bundle ~90.6 kB minified).
-- Face model geometry is loaded once (325 KB GLB) and shared across all characters; only materials and morph influences are per character.
-- Shared garment caches (signature-keyed geometry/material/pattern/normal caches) and shared hardware geometry.
-- Character LOD (`high` for studio model, `low` for audience/shoppers), instanced audience (chairs, torsos, laps, arms, hands, shoes, heads, hair), pooled camera flashes.
-- Adaptive pixel ratio, quality presets (Auto/High/Medium/Low), battery-saving mode and low-memory mode remain wired to the runtime diagnostics panel.
-- Procedural textures are cached (512 px fabric albedo/weave, 256 px normal maps, 256 px hair maps) instead of being regenerated per material.
-- Studio cyclorama is a single 56-segment cylinder; props hidden in preset views remove overdraw.
+- **Crowd in one draw call**: the whole seated audience + chairs (96 seats) is a single merged geometry rendered with one `InstancedMesh`; colours, builds, bun visibility, head turns and clapping are evaluated per instance in the vertex/fragment shaders (no per-frame CPU work, no skinning).
+- **Cloth solver cost**: only high-LOD characters simulate (studio model, runway models) and only for selected drape panels (dress drape, saree pallu/back fall, lehenga dupatta, wedding veil), typically 2–3 grids of 120–300 particles with 5 constraint iterations and 11 capsule collisions; low-LOD shoppers and audience remain rigid.
+- **Hair strands** are merged into the existing hair geometry (no extra draw calls) at 4-sided tubes.
+- **PMREM environment** is rendered once from a tiny procedural studio scene and reused by all PBR materials (including thumbnails), replacing the flat gradient environment for reflections.
+- Three.js stays in the lazy `scene-*.js` chunk; entry bundle ~90.6 kB minified.
+- Character LOD (`high`/`low`), adaptive pixel ratio, quality presets, battery-saving and low-memory modes, shared garment/material/geometry caches remain in place.
 
 ## Known costs / notes
 
-- The lazy scene chunk grew from ~1.20 MB to ~1.38 MB minified (386 KB gzip) due to the expanded character, garment, fabric and runway systems.
-- Bundled offline assets increased by ~0.9 MB (`models/facecap.glb` 325 KB + `basis/` transcoder 570 KB).
-- Mobile-device frame rate was not measured; the adaptive-quality system is designed to lower pixel ratio and FPS under load.
+- Lazy scene chunk grew from ~1.38 MB to ~1.39 MB minified (392 KB gzip) after cloth, crowd shader, hair strands, eyes and PMREM support.
+- Cloth simulation runs on the CPU for the active high-LOD characters; cost scales with the number of simulated panels and is skipped when outfits have no simulated drapes or dress forms.
+- Mobile-device frame rate was not measured on hardware.

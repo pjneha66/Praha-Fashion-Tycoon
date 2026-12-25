@@ -23,6 +23,7 @@ import { normalizeDesign, type GarmentDesign } from './fashion.ts';
 import { attachGarmentParts, buildGarment, detachGarment, type BuiltGarment } from './garments.ts';
 import { hardwareMaterial, hexMix, torsoRadiusAt } from './garments-core.ts';
 import { getFaceTemplate } from './faceModel.ts';
+import { ClothPanel, type ClothCapsule } from './cloth.ts';
 import {
   extrudePolygon,
   gridGeometry,
@@ -604,11 +605,13 @@ export function createCharacter(
     clearcoat: 0.03,
     clearcoatRoughness: 0.6,
     envMapIntensity: 0.35,
+    anisotropy: 0.6,
+    anisotropyRotation: Math.PI * 0.5,
     side: THREE.DoubleSide,
     ...(hairAlbedo ? { map: hairAlbedo } : {}),
     ...(hairNormal ? { normalMap: hairNormal, normalScale: new THREE.Vector2(0.16, 0.16) } : {}),
   }));
-  const hairShine = ownMaterial(makeMaterial(hexMix(appearance.hairColor, '#f0d7ae', 0.24), 0.3, 0.02, { sheen: 0.6, clearcoat: 0.22, side: THREE.DoubleSide }));
+  const hairShine = ownMaterial(makeMaterial(hexMix(appearance.hairColor, '#f0d7ae', 0.24), 0.3, 0.02, { sheen: 0.6, clearcoat: 0.22, anisotropy: 0.7, anisotropyRotation: Math.PI * 0.5, side: THREE.DoubleSide }));
   const browMaterial = ownMaterial(makeMaterial(hexMix(appearance.hairColor, '#120d0a', 0.28), 0.64, 0, { side: THREE.DoubleSide }));
   const lashMaterial = ownMaterial(makeMaterial(hexMix(appearance.hairColor, '#080605', 0.35), 0.55));
   const eyeWhiteMaterial = ownMaterial(makeMaterial('#f3f0ea', 0.16, 0, { clearcoat: 0.5, clearcoatRoughness: 0.14 }));
@@ -1277,24 +1280,28 @@ export function createCharacter(
   }
 
   } else {
-    const faceBase = new THREE.Color(skinColor);
-    const faceHsl = { h: 0, s: 0, l: 0 };
-    faceBase.getHSL(faceHsl);
-    const faceTint = new THREE.Color().setHSL(
-      faceHsl.h,
-      Math.min(0.62, Math.max(0.18, faceHsl.s * 1.15)),
-      Math.min(0.9, Math.max(0.34, faceHsl.l * 1.16 + 0.1)),
-    );
-    const faceMat = ownMaterial(makeMaterial(`#${faceTint.getHexString()}`, 0.5, 0, {
+    const faceMat = ownMaterial(makeMaterial(skinColor, 0.52, 0, {
       map: faceTemplate.texture ?? undefined,
-      ...(faceTemplate.texture ? { emissiveMap: faceTemplate.texture, emissive: new THREE.Color(skinColor), emissiveIntensity: 0.34 } : {}),
       sheen: 0.2,
-      sheenColor: new THREE.Color(hexMix(skinColor, '#ffe4d4', 0.35)),
+      sheenColor: new THREE.Color(hexMix(skinColor, '#ffe4d4', 0.32)),
       sheenRoughness: 0.78,
-      clearcoat: 0.05,
-      clearcoatRoughness: 0.6,
+      clearcoat: 0.03,
+      clearcoatRoughness: 0.64,
     }));
     faceMat.name = 'skin';
+    const faceLuma = Math.max(0.05, faceTemplate.textureLuma);
+    faceMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uFaceLuma = { value: faceLuma };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uFaceLuma;')
+        .replace('#include <map_fragment>', `#ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+          float scanLuma = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+          float skinMatch = clamp( scanLuma / uFaceLuma, 0.16, 1.45 );
+          diffuseColor.rgb *= skinMatch;
+        #endif`);
+    };
+    faceMat.customProgramCacheKey = () => `face-skin-match:${skinColor}`;
     const faceGroup = new THREE.Group();
     faceGroup.name = 'scanned-face';
     faceGroup.position.set(0, 0.01, hz - 0.0125);
@@ -1307,11 +1314,34 @@ export function createCharacter(
     faceGroup.add(headScan);
     scannedMorphs = headScan.morphTargetInfluences ?? null;
     scannedDict = headScan.morphTargetDictionary ?? {};
-    for (const eyeGeometry of faceTemplate.eyeGeometries) {
-      const eyeMesh = new THREE.Mesh(eyeGeometry, faceMat);
-      eyeMesh.castShadow = false;
-      eyeMesh.receiveShadow = false;
-      faceGroup.add(eyeMesh);
+    // Procedural eyeballs sit inside the scanned eyelids so eye colour and sclera stay natural
+    // while the scan's blendshapes still drive blinks and eye movement.
+    const eyeRadius = faceTemplate.eyeRadius;
+    const eyeCenters = faceTemplate.eyeCenters.length >= 2
+      ? faceTemplate.eyeCenters
+      : [new THREE.Vector3(-0.0315, 0, 0), new THREE.Vector3(0.0315, 0, 0)];
+    for (const center of eyeCenters) {
+      const sclera = new THREE.Mesh(ownGeometry(new THREE.SphereGeometry(1, 20, 16)), eyeWhiteMaterial);
+      sclera.name = 'eye-sclera';
+      sclera.position.copy(center);
+      sclera.scale.set(eyeRadius * 0.96, eyeRadius * 0.96, eyeRadius * 0.9);
+      sclera.castShadow = false;
+      faceGroup.add(sclera);
+      const iris = new THREE.Mesh(ownGeometry(new THREE.SphereGeometry(1, 18, 12)), irisMaterial);
+      iris.position.set(center.x, center.y, center.z + eyeRadius * 0.84);
+      iris.scale.set(eyeRadius * 0.5, eyeRadius * 0.5, eyeRadius * 0.14);
+      iris.castShadow = false;
+      faceGroup.add(iris);
+      const pupil = new THREE.Mesh(ownGeometry(new THREE.SphereGeometry(1, 12, 10)), pupilMaterial);
+      pupil.position.set(center.x, center.y, center.z + eyeRadius * 0.9);
+      pupil.scale.set(eyeRadius * 0.23, eyeRadius * 0.23, eyeRadius * 0.1);
+      pupil.castShadow = false;
+      faceGroup.add(pupil);
+      const glint = new THREE.Mesh(ownGeometry(new THREE.SphereGeometry(1, 8, 6)), eyeWhiteMaterial);
+      glint.position.set(center.x - eyeRadius * 0.16, center.y + eyeRadius * 0.2, center.z + eyeRadius * 0.94);
+      glint.scale.setScalar(eyeRadius * 0.075);
+      glint.castShadow = false;
+      faceGroup.add(glint);
     }
     if (faceTemplate.teethGeometry) {
       const teethMesh = new THREE.Mesh(faceTemplate.teethGeometry, ownMaterial(makeMaterial('#ece5d8', 0.4)));
@@ -1478,6 +1508,30 @@ export function createCharacter(
         rows.push(row);
       }
       options.target.push(gridGeometry(rows, { flip: true }));
+      // Fine surface strands follow the hair flow from crown to hem, catching anisotropic highlights
+      const strandCols = lod === 'high' ? 11 : 5;
+      for (let sIdx = 1; sIdx < strandCols; sIdx++) {
+        const c = Math.round((sIdx / strandCols) * colCount);
+        const strandPoints: THREE.Vector3[] = [];
+        const step = lod === 'high' ? 2 : 3;
+        for (let r = 0; r < rows.length; r += step) {
+          const point = rows[r]![c]!;
+          strandPoints.push(new THREE.Vector3(point.x * 1.014, point.y, point.z * 1.014 + (point.z >= 0 ? 0.0025 : -0.0025)));
+        }
+        const hemPoint = rows[rows.length - 1]![c]!;
+        strandPoints.push(new THREE.Vector3(hemPoint.x * 1.02, hemPoint.y - 0.014 - (sIdx % 3) * 0.006, hemPoint.z * 1.02));
+        const strandRadius = 0.0036 + (sIdx % 3) * 0.0006;
+        options.target.push(curvedTube(strandPoints, strandRadius, 0.0011, 4, 0.7));
+      }
+      // Loose border strands break the shell silhouette along the face opening
+      for (const edge of [0, colCount]) {
+        const edgePoints: THREE.Vector3[] = [];
+        for (let r = 2; r < rows.length; r += 3) {
+          const point = rows[r]![Math.min(colCount, Math.max(0, edge + (edge === 0 ? 1 : -1)))]!;
+          edgePoints.push(new THREE.Vector3(point.x * 1.03, point.y, point.z * 1.03));
+        }
+        if (edgePoints.length >= 3) options.target.push(curvedTube(edgePoints, 0.003, 0.0009, 4, 0.65));
+      }
     };
 
     const addHairMass = (options: {
@@ -1894,7 +1948,56 @@ export function createCharacter(
 
   // ------------------------------ Outfit management --------------------------
   let outfit: BuiltGarment | null = null;
+  const clothPanels: ClothPanel[] = [];
+  const clothCapsules: ClothCapsule[] = [
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.hipHalfX * 0.86 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: Math.max(frame.waistHalfX, frame.chestHalfX) * 0.88 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.chestHalfX * 0.72 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.thighRadius * 1.35 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.thighRadius * 1.35 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.calfRadius * 1.35 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.calfRadius * 1.35 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.upperArmRadius * 1.25 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.upperArmRadius * 1.25 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.lowerArmRadius * 1.25 },
+    { a: new THREE.Vector3(), b: new THREE.Vector3(), radius: frame.lowerArmRadius * 1.25 },
+  ];
+  const clothCapsuleJoints: Array<[AnchorId, AnchorId]> = [
+    ['pelvis', 'spine'], ['spine', 'chest'], ['chest', 'neck'],
+    ['hipL', 'kneeL'], ['hipR', 'kneeR'], ['kneeL', 'ankleL'], ['kneeR', 'ankleR'],
+    ['shoulderL', 'elbowL'], ['shoulderR', 'elbowR'], ['elbowL', 'wristL'], ['elbowR', 'wristR'],
+  ];
+  const clothRigInv = new THREE.Matrix4();
+  const clothJointRig = new THREE.Matrix4();
+  const clothJointInv = new THREE.Matrix4();
+
+  function setRestCapsules(): void {
+    clothCapsuleJoints.forEach(([anchorA, anchorB], index) => {
+      const capsule = clothCapsules[index]!;
+      const a = frame.anchor[anchorA];
+      const b = frame.anchor[anchorB];
+      capsule.a.set(a.x, a.y, a.z);
+      capsule.b.set(b.x, b.y, b.z);
+    });
+  }
+
+  function prewarmCloth(): void {
+    if (!clothPanels.length) return;
+    setRestCapsules();
+    const restMatrix = new THREE.Matrix4();
+    const restInverse = new THREE.Matrix4();
+    const resting = clothPanels.map((panel) => ({
+      panel,
+      matrix: restMatrix.clone().makeTranslation(panel.anchorOffset.x, panel.anchorOffset.y, panel.anchorOffset.z),
+      inverse: restInverse.clone().makeTranslation(-panel.anchorOffset.x, -panel.anchorOffset.y, -panel.anchorOffset.z),
+    }));
+    for (let i = 0; i < 85; i++) {
+      for (const entry of resting) entry.panel.step(1 / 60, entry.matrix, entry.inverse, clothCapsules, 0);
+    }
+  }
+
   function setOutfit(designInput: GarmentDesign | null): void {
+    clothPanels.length = 0;
     if (outfit) {
       detachGarment(outfit);
       outfit.dispose();
@@ -1908,6 +2011,31 @@ export function createCharacter(
     if (!designInput) return;
     outfit = buildGarment(normalizeDesign(designInput), appearance);
     attachGarmentParts(outfit, joints, frame.anchor);
+    if (lod === 'high') {
+      for (const part of outfit.parts) {
+        const object = part.object;
+        if (!(object instanceof THREE.Mesh)) continue;
+        const config = object.userData.clothSim as { rows: number; cols: number } | undefined;
+        if (!config) continue;
+        const anchor = frame.anchor[part.anchor];
+        if (!anchor) continue;
+        try {
+          clothPanels.push(new ClothPanel(object, part.anchor, new THREE.Vector3(anchor.x, anchor.y, anchor.z), {
+            rows: config.rows,
+            cols: config.cols,
+            pinRows: 1,
+            gravity: 5.6,
+            damping: 0.976,
+            iterations: 5,
+            wind: 0.26,
+            thickness: 0.014,
+          }));
+        } catch {
+          // A panel with incompatible geometry simply stays rigid.
+        }
+      }
+      prewarmCloth();
+    }
     updateBagVisibility();
   }
 
@@ -2223,6 +2351,28 @@ export function createCharacter(
     const swayTarget = currentClip === 'runway' || currentClip === 'walk' || currentClip === 'run' ? 1 : 0.35;
     hairSway.rotation.x = Math.sin(clock * 2.1) * 0.018 * swayTarget + (currentClip === 'walk' || currentClip === 'runway' ? -0.025 * swayTarget : 0);
     hairSway.rotation.z = Math.sin(clock * 1.6 + 0.7) * 0.014 * swayTarget;
+    if (clothPanels.length) {
+      root.updateMatrixWorld(true);
+      clothRigInv.copy(rig.matrixWorld).invert();
+      for (let i = 0; i < clothCapsuleJoints.length; i++) {
+        const [anchorA, anchorB] = clothCapsuleJoints[i]!;
+        const capsule = clothCapsules[i]!;
+        const jointA = joints[anchorA];
+        const jointB = joints[anchorB];
+        if (!jointA || !jointB) continue;
+        clothJointRig.multiplyMatrices(clothRigInv, jointA.matrixWorld);
+        capsule.a.setFromMatrixPosition(clothJointRig);
+        clothJointRig.multiplyMatrices(clothRigInv, jointB.matrixWorld);
+        capsule.b.setFromMatrixPosition(clothJointRig);
+      }
+      for (const panel of clothPanels) {
+        const joint = joints[panel.anchor as AnchorId];
+        if (!joint) continue;
+        clothJointRig.multiplyMatrices(clothRigInv, joint.matrixWorld);
+        clothJointInv.copy(clothJointRig).invert();
+        panel.step(dt, clothJointRig, clothJointInv, clothCapsules, clock);
+      }
+    }
     root.updateMatrixWorld(true);
   }
 
@@ -2251,6 +2401,7 @@ export function createCharacter(
     },
     update,
     dispose() {
+      clothPanels.length = 0;
       if (outfit) {
         detachGarment(outfit);
         outfit.dispose();

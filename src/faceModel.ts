@@ -8,10 +8,16 @@ export interface FaceTemplate {
   eyeGeometries: THREE.BufferGeometry[];
   teethGeometry: THREE.BufferGeometry | null;
   texture: THREE.Texture | null;
+  /** Mean linear luminance of the scanned skin texture (used to match the body skin tone). */
+  textureLuma: number;
   morphNames: string[];
   bounds: { min: THREE.Vector3; max: THREE.Vector3 };
   /** Distance between the two eye centres in the normalised model. */
   eyeDistance: number;
+  /** Eyeball centres in the normalised head space. */
+  eyeCenters: THREE.Vector3[];
+  /** Approximate eyeball radius in metres. */
+  eyeRadius: number;
   /** Eye midpoint relative to the head origin (metres). */
   eyeOffset: THREE.Vector3;
 }
@@ -116,16 +122,58 @@ function findTemplate(gltf: { scene: THREE.Object3D }): FaceTemplate | null {
     for (const [name, index] of Object.entries(dictionary)) morphNames[index] = name;
   }
   for (let i = 0; i < morphSource; i++) if (!morphNames[i]) morphNames[i] = String(i);
+  const normalizedEyeCenters = eyeEntries.map((entry) => entry.geometry.boundingBox!.getCenter(new THREE.Vector3()));
+  const eyeRadius = eyeEntries.length
+    ? Math.min(0.016, Math.max(0.009, eyeEntries.reduce((sum, entry) => {
+      const size = entry.geometry.boundingBox!.getSize(new THREE.Vector3());
+      return sum + Math.min(size.x, size.y, size.z) * 0.5;
+    }, 0) / eyeEntries.length))
+    : 0.0125;
   return {
     headGeometry: headEntry.geometry,
     eyeGeometries: eyeEntries.map((entry) => entry.geometry),
     teethGeometry: teethEntry ? teethEntry.geometry : null,
     texture,
+    textureLuma: 0.5,
     morphNames,
     bounds,
     eyeDistance: 0.063,
+    eyeCenters: normalizedEyeCenters,
+    eyeRadius,
     eyeOffset: new THREE.Vector3(0, 0, 0),
   };
+}
+
+function computeTextureLuma(renderer: THREE.WebGLRenderer, texture: THREE.Texture): number {
+  let target: THREE.WebGLRenderTarget | null = null;
+  let geometry: THREE.BufferGeometry | null = null;
+  let material: THREE.MeshBasicMaterial | null = null;
+  try {
+    target = new THREE.WebGLRenderTarget(32, 32, { depthBuffer: false, stencilBuffer: false });
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    geometry = new THREE.PlaneGeometry(2, 2);
+    material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+    scene.add(new THREE.Mesh(geometry, material));
+    const previousTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    const pixels = new Uint8Array(32 * 32 * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, 32, 32, pixels);
+    renderer.setRenderTarget(previousTarget);
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      sum += (0.2126 * (pixels[i] ?? 0) + 0.7152 * (pixels[i + 1] ?? 0) + 0.0722 * (pixels[i + 2] ?? 0)) / 255;
+    }
+    const mean = sum / (32 * 32);
+    return Math.min(0.85, Math.max(0.08, mean));
+  } catch {
+    return 0.45;
+  } finally {
+    geometry?.dispose();
+    material?.dispose();
+    target?.dispose();
+  }
 }
 
 export function loadFaceTemplate(renderer?: THREE.WebGLRenderer): Promise<FaceTemplate | null> {
@@ -151,7 +199,11 @@ export function loadFaceTemplate(renderer?: THREE.WebGLRenderer): Promise<FaceTe
         `${base}models/facecap.glb`,
         (gltf) => {
           try {
-            template = findTemplate(gltf);
+            const found = findTemplate(gltf);
+            if (found && found.texture && renderer instanceof THREE.WebGLRenderer) {
+              found.textureLuma = computeTextureLuma(renderer, found.texture);
+            }
+            template = found;
           } catch {
             template = null;
           }

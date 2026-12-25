@@ -2,6 +2,30 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-26
+
+### Added
+
+- Verlet/PBD cloth simulation (`src/cloth.ts`) for draped garment panels with pinned rows, distance/shear/bend constraints, damping, gravity, soft wind and capsule collisions that follow the animated rig; applied to dress side drape, saree pallu/back fall, lehenga dupatta and wedding veil, pre-warmed on equip.
+- Scanned face now matches the body skin tone via a luminance-calibrated shader (mean scan albedo measured at load) using the exact body skin material parameters; procedural PBR eyeballs (sclera, chosen iris colour, pupil, highlight) replace the scan's grey eyes while ARKit blendshapes still drive blinks and expressions.
+- PMREM studio environment generated once from a procedural softbox room and used by all PBR materials (studio, boutique, thumbnails); anisotropic reflections on hair, silk, satin and velvet.
+- Hair surface strands following the hair flow from crown to hem and loose border strands, merged into existing hair geometry with no extra draw calls.
+- Runway audience + chairs (96 seats) rebuilt as a single merged geometry in one `InstancedMesh` (one draw call) with shader-driven per-instance colours, builds, bun visibility, head turns and clapping animation.
+- Arrow-key model control in the Atelier (Left/Right turn, Up/Down walk with the walk clip inside a bounded area; releasing keys restores the selected pose).
+
+### Changed
+
+- Dress bodice and skirt overlap at the waist to prevent midriff gaps in bent/walking poses.
+- Simulated drapes omit rigid border cylinders so decorative trim stays attached to the cloth.
+- Android version bumped to `0.4.0` (versionCode 4); service-worker cache bumped to v4.
+- Updated README, AGENTS.md, test report, performance report, release notes and screenshots for v0.4.0.
+
+### Fixed
+
+- Fixed cloth pinning transform (anchor-relative joint pose) that lifted simulated drapes above the head.
+- Removed floating forehead wisps from the hair engine.
+- Fixed face/body skin-tone mismatch (removed emissive tint hack in favour of luminance-normalised skin colour).
+
 ## [0.3.0] — 2026-12-26
 
 ### Added

@@ -563,6 +563,8 @@ export function fabricMaterial(design: GarmentDesign, usePattern = true): THREE.
     sheenColor,
     clearcoat: fabric.id === 'leather' ? 0.3 : fabric.id === 'satin' ? 0.1 : fabric.id === 'silk' ? 0.12 : fabric.id === 'velvet' ? 0.01 : 0.02,
     clearcoatRoughness: clamp(fabric.roughness * 0.7, 0.1, 0.85),
+    anisotropy: fabric.id === 'silk' || fabric.id === 'satin' ? 0.45 : fabric.id === 'velvet' ? 0.25 : 0,
+    anisotropyRotation: 0,
     envMapIntensity: 0.72 + fabric.perceivedQuality * 0.22,
     side: THREE.DoubleSide,
     transparent: fabric.id === 'chiffon',

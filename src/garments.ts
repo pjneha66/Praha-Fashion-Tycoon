@@ -554,7 +554,7 @@ function buildDress(ctx: BuildContext): void {
   const waistY = frame.waistY + 0.015;
   const hemY = skirtHemY(ctx, frame.ankleY + 0.015, 0.6);
   const bodice = addTorso(ctx, {
-    bottomY: waistY,
+    bottomY: waistY - 0.035,
     anchor: 'chest',
     neckline: design.neckline,
     collar: design.collar,
@@ -567,7 +567,7 @@ function buildDress(ctx: BuildContext): void {
   });
   const flare = design.garmentLength > 1.15 ? 0.5 : 0.38;
   addSkirt(ctx, {
-    topY: waistY - 0.005,
+    topY: waistY + 0.025,
     bottomY: hemY,
     flare,
     layers: 2,
@@ -587,7 +587,7 @@ function buildDress(ctx: BuildContext): void {
     new THREE.Vector3(0.21, frame.kneeY + 0.15, 0.08),
     new THREE.Vector3(0.26, hemY + 0.04, 0.12),
   ];
-  addDrapedRibbon(ctx, 'pelvis', drapePath, 0.17, ctx.baseMat, { folds: 0.02, taper: 0.45, segments: 24, kind: 'drape', borderColor: hexMix(design.color, '#d8b46e', 0.45) });
+  addDrapedRibbon(ctx, 'pelvis', drapePath, 0.17, ctx.baseMat, { folds: 0.02, taper: 0.45, segments: 24, kind: 'drape', borderColor: hexMix(design.color, '#d8b46e', 0.45), simulate: true });
 }
 
 function buildSkirtOnly(ctx: BuildContext): void {
@@ -651,7 +651,7 @@ function buildSaree(ctx: BuildContext): void {
     new THREE.Vector3(0.15, frame.pelvisY - 0.45, -0.2),
   ];
   addDrapedRibbon(ctx, 'chest', palluPath, 0.32, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.026, segments: 46, taper: 0.1,
+    kind: 'drape', borderColor: goldBorder, folds: 0.026, segments: 46, taper: 0.1, simulate: true,
   });
   const backFall = [
     new THREE.Vector3(0.12, frame.shoulderY - 0.08, -0.08),
@@ -659,7 +659,7 @@ function buildSaree(ctx: BuildContext): void {
     new THREE.Vector3(0.1, frame.waistY - 0.1, -0.19),
   ];
   addDrapedRibbon(ctx, 'chest', backFall, 0.22, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.02, segments: 26, taper: 0.25,
+    kind: 'drape', borderColor: goldBorder, folds: 0.02, segments: 26, taper: 0.25, simulate: true,
   });
   addEmbroideryBand(ctx, 'pelvis', floorY + 0.075, frame.hipHalfX + ctx.ease + 0.125, frame.hipZ + ctx.ease + 0.11, design.embroidery > 0 ? design.embroidery : 55);
   addSash(ctx, blouse, goldBorder, 0.026, false);
@@ -725,7 +725,7 @@ function buildLehenga(ctx: BuildContext): void {
     new THREE.Vector3(0.28, frame.pelvisY - 0.45, 0.02),
   ];
   addDrapedRibbon(ctx, 'pelvis', dupattaPath, 0.26, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.03, segments: 42, taper: 0.18, normal: new THREE.Vector3(0, 0, 1),
+    kind: 'drape', borderColor: goldBorder, folds: 0.03, segments: 42, taper: 0.18, normal: new THREE.Vector3(0, 0, 1), simulate: true,
   });
   addEmbroideryBand(ctx, 'pelvis', floorY + 0.1, frame.hipHalfX + ctx.ease + 0.48, frame.hipZ + ctx.ease + 0.43, design.embroidery > 0 ? design.embroidery : 70);
   // Mirror-work motifs scattered across the skirt surface
@@ -811,7 +811,7 @@ function buildWedding(ctx: BuildContext): void {
     new THREE.Vector3(0.17, frame.pelvisY - 0.62, -0.48),
   ];
   addDrapedRibbon(ctx, 'head', veilPath, 0.5, veilMaterial(hexMix(design.color, '#ffffff', 0.55)), {
-    kind: 'drape', borderColor: goldBorder, folds: 0.018, segments: 36, taper: 0.05, normal: new THREE.Vector3(0, 0, -1),
+    kind: 'drape', borderColor: goldBorder, folds: 0.018, segments: 36, taper: 0.05, normal: new THREE.Vector3(0, 0, -1), simulate: true,
   });
 }
 

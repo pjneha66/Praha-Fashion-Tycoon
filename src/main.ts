@@ -613,7 +613,7 @@ function updateStageChrome(): void {
     ? (runwayCameraSetting === 'auto' ? 'Automatic cinematic camera · choose Manual for free orbit' : 'Drag to orbit · Scroll / pinch to zoom')
     : stageMode === 'boutique'
       ? 'Drag to explore the boutique · Scroll / pinch to zoom'
-      : 'Drag to rotate · Scroll / pinch to zoom';
+      : 'Drag to rotate · Scroll / pinch to zoom · Arrow keys walk model';
   stageSwitch.querySelectorAll<HTMLButtonElement>('[data-stage]').forEach((button) => {
     const active = button.dataset.stage === stageMode;
     button.classList.toggle('active', active);
