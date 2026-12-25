@@ -585,12 +585,13 @@ export function createCharacter(
   const skinColor = SKIN_TONES[appearance.skinTone] ?? SKIN_TONES[2]!;
   const skinNormal = getSkinNormal();
   const skinAlbedo = getSkinAlbedo();
-  const skinMaterial = ownMaterial(makeMaterial(skinColor, 0.52, 0, {
-    sheen: 0.2,
-    sheenColor: new THREE.Color(hexMix(skinColor, '#ffe4d4', 0.32)),
-    sheenRoughness: 0.78,
-    clearcoat: 0.03,
-    clearcoatRoughness: 0.64,
+  const skinMaterial = ownMaterial(makeMaterial(skinColor, 0.58, 0, {
+    sheen: 0.12,
+    sheenColor: new THREE.Color(hexMix(skinColor, '#ffe4d4', 0.28)),
+    sheenRoughness: 0.82,
+    clearcoat: 0.025,
+    clearcoatRoughness: 0.68,
+    envMapIntensity: 0.5,
     ...(skinAlbedo ? { map: skinAlbedo } : {}),
     ...(skinNormal ? { normalMap: skinNormal, normalScale: new THREE.Vector2(0.1, 0.1) } : {}),
   }));
@@ -704,6 +705,21 @@ export function createCharacter(
   });
   const baseTopMesh = bindSkinned(baseTopGeo, baseTopMaterial, [pelvis, spine, chest], 'base-top');
   baseTopMesh.visible = false;
+
+  // High-waisted hips for the base leggings so no skin shows between the legs or under top-only garments
+  const leggingHipGeo = ownGeometry(loftGeometry(
+    Array.from({ length: 12 }, (_, index) => {
+      const y = THREE.MathUtils.lerp(frame.hipJointY - 0.08, frame.waistY + 0.025, index / 11);
+      const radius = torsoRadiusAt(frame, y, 0.0025, 0);
+      return { y, rx: radius.rx, rz: radius.rz };
+    }), { segments: seg + 4 },
+  ));
+  setSkinWeights(leggingHipGeo, (_x, y) => {
+    const toSpine = smooth(y, frame.pelvisY - 0.01, frame.waistY + 0.02);
+    return [1 - toSpine, toSpine, 0];
+  });
+  const leggingHipMesh = bindSkinned(leggingHipGeo, leggingMaterial, [pelvis, spine, chest], 'base-legging-hip');
+  leggingHipMesh.visible = false;
 
   // Smooth continuous skinned arms and legs
   const baseArm = frame.upperArmRadius;
@@ -838,6 +854,7 @@ export function createCharacter(
     const leggingMesh = bindSkinned(leggingGeo, leggingMaterial, [joints[`hip${side}`] as THREE.Bone, joints[`knee${side}`] as THREE.Bone, joints[`ankle${side}`] as THREE.Bone], `base-legging-${side}`);
     leggingMesh.visible = false;
     leggingMeshes.push(leggingMesh);
+    if (side === 'L') leggingMeshes.push(leggingHipMesh);
 
     buildHand(joints[`wrist${side}`] as THREE.Bone, side, sign);
     buildFootwear(joints[`ankle${side}`] as THREE.Bone, side, sign);
@@ -1280,15 +1297,19 @@ export function createCharacter(
   }
 
   } else {
-    const faceMat = ownMaterial(makeMaterial(skinColor, 0.52, 0, {
+    const faceMat = ownMaterial(makeMaterial(skinColor, 0.58, 0, {
       map: faceTemplate.texture ?? undefined,
-      sheen: 0.2,
-      sheenColor: new THREE.Color(hexMix(skinColor, '#ffe4d4', 0.32)),
-      sheenRoughness: 0.78,
-      clearcoat: 0.03,
-      clearcoatRoughness: 0.64,
+      sheen: 0.12,
+      sheenColor: new THREE.Color(hexMix(skinColor, '#ffe4d4', 0.28)),
+      sheenRoughness: 0.82,
+      clearcoat: 0.025,
+      clearcoatRoughness: 0.68,
+      envMapIntensity: 0.5,
     }));
     faceMat.name = 'skin';
+    // Match the body skin albedo map attenuation (its near-white albedo texture) so the scanned
+    // face renders at the same value and warmth as the neck and arms.
+    faceMat.color.multiply(new THREE.Color(0.96, 0.94, 0.9));
     const faceLuma = Math.max(0.05, faceTemplate.textureLuma);
     faceMat.onBeforeCompile = (shader) => {
       shader.uniforms.uFaceLuma = { value: faceLuma };
@@ -1297,7 +1318,7 @@ export function createCharacter(
         .replace('#include <map_fragment>', `#ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
           float scanLuma = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-          float skinMatch = clamp( scanLuma / uFaceLuma, 0.16, 1.45 );
+          float skinMatch = clamp( pow( scanLuma / max( uFaceLuma, 0.02 ), 1.3 ), 0.22, 1.0 );
           diffuseColor.rgb *= skinMatch;
         #endif`);
     };
@@ -1682,22 +1703,22 @@ export function createCharacter(
         addStrand(baseGeoms, [p0, p1, p2], 0.015, 0.006, 0.5);
       }
     } else if (style === 'bob') {
-      addCap(0.5, 0.02, -0.68, 0.004, 0.028, 0.0024, 0.003);
+      addCap(0.55, 0.02, -0.68, 0.0035, 0.022, 0.0022, 0.003);
       addHairMass({
-        target: swayGeoms, topY: 0.058, bottomY: -0.132,
-        offsetTop: 0.008, offsetMid: 0.036,
-        bottomRadiusX: hx + 0.056, bottomRadiusZ: hz + 0.046, bottomZ: 0.012,
-        gapTop: 0.9, gapFace: 0.94, gapBottom: 0.58,
-        groove: 0.003, waveBottom: 0.006, curlIn: -0.014,
+        target: swayGeoms, topY: 0.055, bottomY: -0.118,
+        offsetTop: 0.008, offsetMid: 0.022,
+        bottomRadiusX: hx + 0.032, bottomRadiusZ: hz + 0.026, bottomZ: -0.018,
+        gapTop: 0.9, gapFace: 0.94, gapBottom: 1.04,
+        groove: 0.0028, waveBottom: 0.004, curlIn: -0.012,
       });
     } else if (style === 'long') {
-      addCap(0.48, 0.08, -0.55, 0.004, 0.03, 0.0026, 0.004);
+      addCap(0.52, 0.06, -0.55, 0.0035, 0.022, 0.0024, 0.003);
       addHairMass({
-        target: swayGeoms, topY: 0.06, bottomY: -0.4,
-        offsetTop: 0.009, offsetMid: 0.036,
-        bottomRadiusX: Math.max(0.215, frame.shoulderHalf * 1.08), bottomRadiusZ: 0.142, bottomZ: 0.012,
-        gapTop: 0.9, gapFace: 0.95, gapBottom: 0.5,
-        groove: 0.0034, waveBottom: 0.012,
+        target: swayGeoms, topY: 0.055, bottomY: -0.36,
+        offsetTop: 0.008, offsetMid: 0.02,
+        bottomRadiusX: Math.max(0.175, frame.shoulderHalf * 0.94), bottomRadiusZ: 0.105, bottomZ: -0.062,
+        gapTop: 0.9, gapFace: 0.94, gapBottom: 1.06,
+        groove: 0.003, waveBottom: 0.008,
       });
     } else if (style === 'bun') {
       addCap(0.72, 0.16, -0.42, 0.004, 0.017, 0.003, 0.003);
@@ -2015,7 +2036,7 @@ export function createCharacter(
       for (const part of outfit.parts) {
         const object = part.object;
         if (!(object instanceof THREE.Mesh)) continue;
-        const config = object.userData.clothSim as { rows: number; cols: number } | undefined;
+        const config = object.userData.clothSim as { rows: number; cols: number; pinRows?: number } | undefined;
         if (!config) continue;
         const anchor = frame.anchor[part.anchor];
         if (!anchor) continue;
@@ -2023,7 +2044,7 @@ export function createCharacter(
           clothPanels.push(new ClothPanel(object, part.anchor, new THREE.Vector3(anchor.x, anchor.y, anchor.z), {
             rows: config.rows,
             cols: config.cols,
-            pinRows: 1,
+            pinRows: config.pinRows ?? 1,
             gravity: 5.6,
             damping: 0.976,
             iterations: 5,

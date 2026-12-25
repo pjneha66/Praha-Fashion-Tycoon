@@ -161,12 +161,21 @@ function computeTextureLuma(renderer: THREE.WebGLRenderer, texture: THREE.Textur
     const pixels = new Uint8Array(32 * 32 * 4);
     renderer.readRenderTargetPixels(target, 0, 0, 32, 32, pixels);
     renderer.setRenderTarget(previousTarget);
-    let sum = 0;
+    // The atlas contains unused black regions and eye/teeth/mouth interiors, so a plain
+    // average is far too dark. Use the interquartile mean of the skin pixels instead so
+    // the calibrated mid-tone matches the character's body skin colour.
+    const lumas: number[] = [];
     for (let i = 0; i < pixels.length; i += 4) {
-      sum += (0.2126 * (pixels[i] ?? 0) + 0.7152 * (pixels[i + 1] ?? 0) + 0.0722 * (pixels[i + 2] ?? 0)) / 255;
+      const luma = (0.2126 * (pixels[i] ?? 0) + 0.7152 * (pixels[i + 1] ?? 0) + 0.0722 * (pixels[i + 2] ?? 0)) / 255;
+      if (luma > 0.12) lumas.push(luma);
     }
-    const mean = sum / (32 * 32);
-    return Math.min(0.85, Math.max(0.08, mean));
+    if (!lumas.length) return 0.45;
+    lumas.sort((a, b) => a - b);
+    const from = Math.floor(lumas.length * 0.25);
+    const to = Math.max(from + 1, Math.floor(lumas.length * 0.75));
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += lumas[i]!;
+    return Math.min(0.85, Math.max(0.1, sum / (to - from)));
   } catch {
     return 0.45;
   } finally {

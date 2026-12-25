@@ -104,9 +104,9 @@ function addSash(ctx: BuildContext, info: TorsoInfo, color: string, width = 0.03
     { y: y + width / 2, rx: radius.rx + 0.005, rz: radius.rz + 0.005 },
   ], { segments: 38 });
   addPart(ctx, info.anchor, band, mat, 'trim');
-  const knotZ = info.frontZAt(y, 0.026) + 0.012;
-  const knot = addMeshSphere(ctx, info.anchor, mat, [0.026, y, knotZ], [0.024, 0.016, 0.011]);
   if (!tails) return;
+  const knotZ = info.frontZAt(y, 0.026) + 0.012;
+  const knot = addMeshSphere(ctx, info.anchor, mat, [0.026, y, knotZ], [0.019, 0.013, 0.009]);
   void knot;
   for (const side of [-1, 1]) {
     const tailPoints = [
@@ -576,7 +576,7 @@ function buildDress(ctx: BuildContext): void {
     train: design.garmentLength > 1.05 ? 0.22 : 0.06,
     ripple: 0.0018,
   });
-  addSash(ctx, bodice, design.belt ? hardwareMaterial('gold').color.getStyle() : hexMix(design.color, '#d8b46e', 0.55), 0.03, false);
+  addSash(ctx, bodice, design.belt ? hardwareMaterial('gold').color.getStyle() : hexMix(design.color, '#c9a468', 0.28), 0.028, false);
   if (design.embroidery > 0) {
     const radius = torsoRadiusAt(frame, Math.max(hemY + 0.05, frame.hipJointY - 0.04), ctx.ease + 0.008);
     addEmbroideryBand(ctx, 'pelvis', hemY + 0.08, radius.rx + flare * 0.95, radius.rz + flare * 0.85, design.embroidery);
@@ -587,7 +587,7 @@ function buildDress(ctx: BuildContext): void {
     new THREE.Vector3(0.21, frame.kneeY + 0.15, 0.08),
     new THREE.Vector3(0.26, hemY + 0.04, 0.12),
   ];
-  addDrapedRibbon(ctx, 'pelvis', drapePath, 0.17, ctx.baseMat, { folds: 0.02, taper: 0.45, segments: 24, kind: 'drape', borderColor: hexMix(design.color, '#d8b46e', 0.45), simulate: true });
+  addDrapedRibbon(ctx, 'pelvis', drapePath, 0.17, ctx.baseMat, { folds: 0.02, taper: 0.45, segments: 24, kind: 'drape', borderColor: hexMix(design.color, '#d8b46e', 0.45), simulate: true, simulatePinRows: 3 });
 }
 
 function buildSkirtOnly(ctx: BuildContext): void {
@@ -631,35 +631,41 @@ function buildSaree(ctx: BuildContext): void {
     material: ctx.baseMat,
     waistband: false,
   });
-  // Pleated front drape from waist to floor
+  // Pleated centre drape hugging the front of the skirt from waist to floor
+  const waistRadius = torsoRadiusAt(frame, frame.waistY, ctx.ease + 0.025);
   const pleatPath = [
-    new THREE.Vector3(0.015, frame.waistY + 0.04, frontSurfaceZ(torsoRadiusAt(frame, frame.waistY, ctx.ease + 0.03).rx, torsoRadiusAt(frame, frame.waistY, ctx.ease + 0.03).rz, 0.015) + 0.035),
-    new THREE.Vector3(0.02, frame.kneeY + 0.1, 0.23),
-    new THREE.Vector3(0.03, floorY + 0.02, 0.31),
+    new THREE.Vector3(0, frame.waistY + 0.03, frontSurfaceZ(waistRadius.rx, waistRadius.rz, 0) + 0.022),
+    new THREE.Vector3(0.008, frame.kneeY + 0.14, 0.15),
+    new THREE.Vector3(0.012, floorY + 0.02, 0.172),
   ];
-  addDrapedRibbon(ctx, 'pelvis', pleatPath, 0.31, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.03, segments: 30, taper: 0.16,
+  addDrapedRibbon(ctx, 'pelvis', pleatPath, 0.2, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.022, segments: 26, taper: 0.12,
   });
-  // Pallu over the shoulder to the back
-  const shoulderY = frame.shoulderY + 0.045;
-  const palluPath = [
-    new THREE.Vector3(-frame.hipHalfX * 0.7, frame.waistY + 0.03, 0.095),
-    new THREE.Vector3(-0.06, frame.chestY + 0.02, 0.155),
-    new THREE.Vector3(0.08, shoulderY, 0.045),
-    new THREE.Vector3(0.21, frame.shoulderY - 0.06, -0.03),
-    new THREE.Vector3(0.17, frame.waistY - 0.16, -0.17),
-    new THREE.Vector3(0.15, frame.pelvisY - 0.45, -0.2),
+  // Diagonal pallu across the chest from the right shoulder to the left waist
+  const frontZFor = (x: number, y: number): number => {
+    const r = torsoRadiusAt(frame, y, ctx.ease + 0.03);
+    return frontSurfaceZ(r.rx, r.rz, x) + 0.026;
+  };
+  const palluFrontPath = [
+    new THREE.Vector3(0.086, frame.shoulderY + 0.004, frontZFor(0.086, frame.shoulderY - 0.004)),
+    new THREE.Vector3(0.045, frame.chestY + 0.04, frontZFor(0.045, frame.chestY + 0.02)),
+    new THREE.Vector3(-0.03, frame.chestY - 0.04, frontZFor(-0.03, frame.chestY - 0.04)),
+    new THREE.Vector3(-0.105, frame.waistY + 0.075, frontZFor(-0.105, frame.waistY + 0.06)),
+    new THREE.Vector3(-0.15, frame.waistY + 0.01, frontZFor(-0.15, frame.waistY + 0.01)),
   ];
-  addDrapedRibbon(ctx, 'chest', palluPath, 0.32, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.026, segments: 46, taper: 0.1, simulate: true,
+  addDrapedRibbon(ctx, 'chest', palluFrontPath, 0.235, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.016, segments: 22, taper: 0.1,
   });
-  const backFall = [
-    new THREE.Vector3(0.12, frame.shoulderY - 0.08, -0.08),
-    new THREE.Vector3(0.14, frame.chestY - 0.1, -0.14),
-    new THREE.Vector3(0.1, frame.waistY - 0.1, -0.19),
+  // Pallu tail falling behind the right shoulder down the back (simulated)
+  const palluBackPath = [
+    new THREE.Vector3(0.09, frame.shoulderY + 0.028, -0.036),
+    new THREE.Vector3(0.14, frame.shoulderY - 0.08, -0.115),
+    new THREE.Vector3(0.165, frame.chestY - 0.13, -0.15),
+    new THREE.Vector3(0.155, frame.waistY - 0.12, -0.165),
+    new THREE.Vector3(0.135, frame.pelvisY - 0.33, -0.16),
   ];
-  addDrapedRibbon(ctx, 'chest', backFall, 0.22, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.02, segments: 26, taper: 0.25, simulate: true,
+  addDrapedRibbon(ctx, 'chest', palluBackPath, 0.215, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.02, segments: 30, taper: 0.12, normal: new THREE.Vector3(0, 0, -1), simulate: true, simulatePinRows: 7,
   });
   addEmbroideryBand(ctx, 'pelvis', floorY + 0.075, frame.hipHalfX + ctx.ease + 0.125, frame.hipZ + ctx.ease + 0.11, design.embroidery > 0 ? design.embroidery : 55);
   addSash(ctx, blouse, goldBorder, 0.026, false);
@@ -716,16 +722,16 @@ function buildLehenga(ctx: BuildContext): void {
   addSash(ctx, choli, goldBorder, 0.03);
   // Draped dupatta over both arms and back
   const dupattaPath = [
-    new THREE.Vector3(-0.14, frame.waistY + 0.02, 0.03),
-    new THREE.Vector3(-0.24, frame.chestY + 0.02, 0.06),
-    new THREE.Vector3(-0.17, frame.shoulderY + 0.02, -0.03),
-    new THREE.Vector3(0, frame.shoulderY + 0.03, -0.15),
-    new THREE.Vector3(0.19, frame.shoulderY - 0.02, -0.1),
-    new THREE.Vector3(0.25, frame.waistY - 0.12, -0.02),
-    new THREE.Vector3(0.28, frame.pelvisY - 0.45, 0.02),
+    new THREE.Vector3(-0.13, frame.waistY + 0.015, 0.005),
+    new THREE.Vector3(-0.205, frame.chestY + 0.02, 0.025),
+    new THREE.Vector3(-0.155, frame.shoulderY + 0.015, -0.035),
+    new THREE.Vector3(0, frame.shoulderY + 0.02, -0.115),
+    new THREE.Vector3(0.155, frame.shoulderY - 0.02, -0.08),
+    new THREE.Vector3(0.205, frame.waistY - 0.12, -0.03),
+    new THREE.Vector3(0.225, frame.pelvisY - 0.43, 0.0),
   ];
-  addDrapedRibbon(ctx, 'pelvis', dupattaPath, 0.26, ctx.patternMat, {
-    kind: 'drape', borderColor: goldBorder, folds: 0.03, segments: 42, taper: 0.18, normal: new THREE.Vector3(0, 0, 1), simulate: true,
+  addDrapedRibbon(ctx, 'pelvis', dupattaPath, 0.175, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.02, segments: 42, taper: 0.16, normal: new THREE.Vector3(0, 0, 1), simulate: true, simulatePinRows: 29,
   });
   addEmbroideryBand(ctx, 'pelvis', floorY + 0.1, frame.hipHalfX + ctx.ease + 0.48, frame.hipZ + ctx.ease + 0.43, design.embroidery > 0 ? design.embroidery : 70);
   // Mirror-work motifs scattered across the skirt surface
@@ -811,7 +817,7 @@ function buildWedding(ctx: BuildContext): void {
     new THREE.Vector3(0.17, frame.pelvisY - 0.62, -0.48),
   ];
   addDrapedRibbon(ctx, 'head', veilPath, 0.5, veilMaterial(hexMix(design.color, '#ffffff', 0.55)), {
-    kind: 'drape', borderColor: goldBorder, folds: 0.018, segments: 36, taper: 0.05, normal: new THREE.Vector3(0, 0, -1), simulate: true,
+    kind: 'drape', borderColor: goldBorder, folds: 0.018, segments: 36, taper: 0.05, normal: new THREE.Vector3(0, 0, -1), simulate: true, simulatePinRows: 2,
   });
 }
 

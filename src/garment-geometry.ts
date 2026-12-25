@@ -318,12 +318,12 @@ export function deformNeckline(
     const back = Math.max(0, -Math.cos(theta));
     let drop = 0;
     if (neckline === 'v-neck') {
-      drop = 0.088 * Math.pow(front, 2.7) * heightWeight + 0.025 * Math.pow(back, 1.8) * heightWeight;
+      drop = 0.078 * Math.pow(front, 2.7) * heightWeight + 0.025 * Math.pow(back, 1.8) * heightWeight;
     } else if (neckline === 'scoop') {
-      drop = 0.058 * Math.pow(front, 1.15) * heightWeight + 0.03 * Math.pow(back, 1.2) * heightWeight;
+      drop = 0.048 * Math.pow(front, 1.15) * heightWeight + 0.03 * Math.pow(back, 1.2) * heightWeight;
     } else if (neckline === 'sweetheart') {
       const lobes = 0.5 + 0.5 * Math.cos(theta * 2.6);
-      drop = (0.046 + 0.02 * lobes) * Math.pow(front, 1.4) * heightWeight + 0.018 * back * heightWeight;
+      drop = (0.03 + 0.014 * lobes) * Math.pow(front, 1.4) * heightWeight + 0.018 * back * heightWeight;
     } else if (neckline === 'boat') {
       drop = 0.016 * (front + back) * heightWeight;
     } else if (neckline === 'crew' || neckline === 'collared') {

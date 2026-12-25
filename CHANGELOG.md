@@ -2,6 +2,21 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] — 2026-12-26
+
+### Fixed
+
+- Hair: long hair volume now follows the head and falls behind the shoulders instead of forming wide front slabs; bob tightened; hair cap crown adjusted; floating forehead wisps removed.
+- Skin in clothes: added high-waisted base-legging hips (fixes T-shirt crotch skin gap); widened non-collared neck openings and shoulders for proper straps/modest necklines; shoulder sleeve caps anchored to the chest and resized so no skin holes appear at the shoulders; removed the dress sash knot blob.
+- Saree rebuilt: centre pleat hugs the skirt; pallu is a diagonal chest drape with a simulated back tail; lehenga dupatta slimmed and pinned rows added so simulated drapes stay attached along the body path.
+- Face skin: albedo attenuation compensation, contrast-preserving luminance curve clamped to the body albedo ceiling, matched roughness/sheen/envMapIntensity on body and face; fixes pale/grey faces on fair skin tones.
+- Runway: backstage models no longer clip through vanities; lit mirror texture and grounded vanity cabinets; press barrier that crossed camera shots removed; photographer pit moved to the sides; aspect-aware cinematic camera, prep crane shot and tracking walkback; lower exposure/spotlight balance; audience hand/clap/hair polish.
+
+### Changed
+
+- Android version bumped to `0.4.1` (versionCode 5); service-worker cache bumped to v5.
+- Updated README, test report, performance report, release notes and screenshots for v0.4.1.
+
 ## [0.4.0] — 2026-12-26
 
 ### Added

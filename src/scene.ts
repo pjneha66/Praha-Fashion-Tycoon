@@ -175,6 +175,33 @@ function studioBackdropTexture(background: BackgroundPreset): THREE.CanvasTextur
   return gradientTexture(palettes[background], 512, 640, true);
 }
 
+function vanityMirrorTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = makeCanvas(128, 256);
+  const base = ctx.createLinearGradient(0, 0, 0, 256);
+  base.addColorStop(0, '#3f4650');
+  base.addColorStop(0.45, '#7d7b78');
+  base.addColorStop(1, '#3a3632');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 128, 256);
+  const glow = ctx.createRadialGradient(64, 46, 4, 64, 46, 120);
+  glow.addColorStop(0, 'rgba(255,236,200,0.62)');
+  glow.addColorStop(0.5, 'rgba(255,226,185,0.18)');
+  glow.addColorStop(1, 'rgba(255,226,185,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 128, 256);
+  ctx.strokeStyle = 'rgba(255,245,225,0.12)';
+  ctx.lineWidth = 2;
+  for (let i = -2; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * 30 - 30, 256);
+    ctx.lineTo(i * 30 + 30, 0);
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 function screenTexture(title: string, subtitle: string, collection: string, accent: string, dark = true): THREE.CanvasTexture {
   const { canvas, ctx } = makeCanvas(1024, 512);
   const bg = dark ? '#080b12' : '#f3eee4';
@@ -850,13 +877,8 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       createMesh(runwayGroup, new THREE.BoxGeometry(0.035, 0.02, 13.7), emissiveMaterial('#e4c17d', 1.2), [side * 1.16, RUNWAY_TOP + 0.026, -4.3], [0, 0, 0], [1, 1, 1], false, false);
       createMesh(runwayGroup, new THREE.BoxGeometry(0.018, 0.018, 13.6), emissiveMaterial('#f4e7cb', 0.8), [side * 0.66, RUNWAY_TOP + 0.027, -4.3], [0, 0, 0], [1, 1, 1], false, false);
     }
-    // Front apron / photographer pit barrier
+    // Front apron for the photographer pit (kept low and clear of the camera corridor)
     createMesh(runwayGroup, new THREE.BoxGeometry(6.5, 0.05, 1.3), envMaterial('#1c2029', 0.72, 0.12), [0, 0.03, 2.8], [0, 0, 0], [1, 1, 1], false, true);
-    for (const x of [-2.6, 2.6]) {
-      createMesh(runwayGroup, new THREE.CylinderGeometry(0.04, 0.04, 1.0, 10), envMaterial('#b79a64', 0.32, 0.78), [x, 0.5, 2.3], [0, 0, 0], [1, 1, 1], false, false);
-    }
-    const barrier = createMesh(runwayGroup, new THREE.BoxGeometry(5.4, 0.04, 0.04), envMaterial('#b79a64', 0.32, 0.78), [0, 0.96, 2.3], [0, 0, 0], [1, 1, 1], false, false);
-    barrier.rotation.z = 0;
     // Stage architecture: art-deco portal framing the backstage opening
     const archMat = envMaterial('#141922', 0.3, 0.5);
     const trimMat = envMaterial('#c8a565', 0.28, 0.82);
@@ -915,7 +937,8 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     // Vanity mirrors with warm bulbs
     const bulbGeo = new THREE.SphereGeometry(0.035, 10, 8);
     const bulbMat = emissiveMaterial('#ffe2a8', 1.6);
-    const mirrorMat = envMaterial('#c8d0d3', 0.08, 0.95);
+    const mirrorMat = new THREE.MeshBasicMaterial({ map: sceneTexture(vanityMirrorTexture()) });
+    ownedMaterials.push(mirrorMat);
     const vanityXs = [-1.85, 0, 1.85];
     for (const vx of vanityXs) {
       createMesh(runwayGroup, new THREE.BoxGeometry(1.05, 1.85, 0.06), envMaterial('#b99b6d', 0.42, 0.45), [vx, 2.0, -11.48], [0, 0, 0], [1, 1, 1], false, true);
@@ -932,6 +955,9 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         createMesh(runwayGroup, bulbGeo, bulbMat, [vx + 0.52, by, -11.38], [0, 0, 0], [1, 1, 1], false, false);
       }
       createMesh(runwayGroup, new THREE.BoxGeometry(1.3, 0.06, 0.62), envMaterial('#3a2d25', 0.55), [vx, 1.02, -11.15], [0, 0, 0], [1, 1, 1], true, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(1.24, 0.64, 0.54), envMaterial('#241c18', 0.62), [vx, 0.67, -11.2], [0, 0, 0], [1, 1, 1], false, true);
+      createMesh(runwayGroup, new THREE.BoxGeometry(0.16, 0.12, 0.16), emissiveMaterial('#e8c98f', 0.5), [vx - 0.34, 1.12, -11.12], [0, 0, 0], [1, 1, 1], false, false);
+      createMesh(runwayGroup, new THREE.CylinderGeometry(0.028, 0.036, 0.14, 12), envMaterial('#b56a7a', 0.35, 0.05), [vx + 0.3, 1.12, -11.14], [0, 0, 0], [1, 1, 1], false, false);
     }
     // Garment rail in backstage
     createMesh(runwayGroup, new THREE.CylinderGeometry(0.025, 0.025, 2.4, 10), envMaterial('#b79a64', 0.32, 0.75), [2.25, 1.85, -11.05], [0, 0, Math.PI / 2], [1, 1, 1], false, false);
@@ -1020,18 +1046,18 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       const bunGeo = new THREE.SphereGeometry(0.055, 8, 6);
       const lapGeo = loftGeometry([{ y: 0.52, rx: 0.19, rz: 0.22 }, { y: 0.66, rx: 0.17, rz: 0.19 }], { segments: 10 });
       const shoeGeo = new THREE.BoxGeometry(0.09, 0.07, 0.19);
-      const handGeo = new THREE.SphereGeometry(0.045, 8, 6);
+      const handGeo = new THREE.SphereGeometry(0.032, 8, 6);
       const armGeo = new THREE.CapsuleGeometry(0.04, 0.25, 4, 8);
       pushCrowdPart(torsoGeo, 3, 0, 0, -0.03);
       pushCrowdPart(lapGeo, 3, 0, 0, 0.18, 1, 1, 1.1);
       pushCrowdPart(neckGeo, 1, 0, 1.12, -0.02);
       pushCrowdPart(headGeo, 4, 0, 1.255, 0.015, 0.108, 0.1145, 0.1058);
-      pushCrowdPart(hairCapGeo, 2, 0, 1.28, 0, 0.1166, 0.1134, 0.1102, -0.19, 0, 0);
+      pushCrowdPart(hairCapGeo, 2, 0, 1.278, 0, 0.117, 0.114, 0.112, -0.06, 0, 0);
       pushCrowdPart(bunGeo, 10, 0, 1.31, -0.115, 1, 1, 0.9);
       for (const sideSign of [-1, 1]) {
         const leftSide = sideSign < 0;
         pushCrowdPart(armGeo, leftSide ? 5 : 6, sideSign * 0.25, 0.73, 0.08, 1, 1, 1, 0.55, 0, sideSign * 0.16);
-        pushCrowdPart(handGeo, leftSide ? 7 : 8, sideSign * 0.17, 0.57, 0.29);
+        pushCrowdPart(handGeo, leftSide ? 7 : 8, sideSign * 0.15, 0.585, 0.235);
         pushCrowdPart(shoeGeo, 9, sideSign * 0.14, 0.12, 0.46);
       }
       for (const geo of [chairSeatGeo, chairBackGeo, chairArmGeo, chairLegGeo, torsoGeo, neckGeo, headGeo, hairCapGeo, bunGeo, lapGeo, shoeGeo, handGeo, armGeo]) geo.dispose();
@@ -1045,7 +1071,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     const audienceBody = new Float32Array(totalSeats * 4);
     const clothingPalette = ['#2d313c', '#493e4a', '#34444b', '#58483e', '#272b36', '#5a3f49', '#344a44', '#6b5a45', '#23262e', '#7c6a56'];
     const skinPalette = ['#ecc8ad', '#d9a37e', '#bb8160', '#986247', '#7a4d38', '#583a2d'];
-    const hairPalette = ['#241b17', '#3a281e', '#5b3a26', '#17181c', '#7d6b58', '#9b8b76'];
+    const hairPalette = ['#241b17', '#33241c', '#4a2f21', '#17181c', '#6b5847', '#2d2a26'];
     const audienceMatrix = new THREE.Matrix4();
     const audienceQuat = new THREE.Quaternion();
     const audiencePos = new THREE.Vector3();
@@ -1065,7 +1091,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       const claps = audienceRandom() < 0.34;
       audienceAnim.set([
         audienceRandom(),
-        claps ? 0.4 + audienceRandom() * 0.45 : 0,
+        claps ? 0.22 + audienceRandom() * 0.28 : 0,
         audienceRandom() * 2 - 1,
         0.95 + audienceRandom() * 0.1,
       ], index * 4);
@@ -1133,11 +1159,11 @@ if (!crowdChair) {
     float sideSign = leftSide ? -1.0 : 1.0;
     vec3 shoulder = vec3(sideSign * 0.25, 0.86, 0.02);
     vec3 rel = transformed - shoulder;
-    float lift = -clap * 0.5;
+    float lift = -clap * 0.4;
     float cx = cos(lift);
     float sx = sin(lift);
     rel = vec3(rel.x, rel.y * cx - rel.z * sx, rel.y * sx + rel.z * cx);
-    float inward = leftSide ? clap * 0.4 : -clap * 0.4;
+    float inward = leftSide ? clap * 0.34 : -clap * 0.34;
     float cz = cos(inward);
     float sz = sin(inward);
     rel = vec3(rel.x * cz - rel.y * sz, rel.x * sz + rel.y * cz, rel.z);
@@ -1179,30 +1205,33 @@ diffuseColor.rgb = crowdColor;`);
     audienceMesh.name = 'runway-audience';
     runwayGroup.add(audienceMesh);
 
-    // Photographer pit: tripods, cameras, flash units and press barrier
-    for (let i = 0; i < 6; i++) {
-      const px = -2.15 + i * 0.86;
-      const pz = 3.1 + (i % 2) * 0.35;
-      const tripodMat = envMaterial('#22252b', 0.42, 0.5);
-      createMesh(runwayGroup, new THREE.CylinderGeometry(0.018, 0.022, 1.2, 8), tripodMat, [px, 0.62, pz], [0, 0, 0], [1, 1, 1], false, false);
+    // Photographer pit: tripods, cameras and flash units kept to the front sides so the
+    // central camera corridor to the runway stays clear
+    const pressXs = [-3.25, -2.72, -2.2, 2.2, 2.72, 3.25];
+    const tripodMat = envMaterial('#22252b', 0.42, 0.5);
+    for (let i = 0; i < pressXs.length; i++) {
+      const px = pressXs[i]!;
+      const pz = 3.0 + (i % 2) * 0.32;
+      const facing = px < 0 ? -0.28 : 0.28;
+      createMesh(runwayGroup, new THREE.CylinderGeometry(0.016, 0.02, 1.08, 8), tripodMat, [px, 0.56, pz], [0, 0, 0], [1, 1, 1], false, false);
       for (let leg = 0; leg < 3; leg++) {
         const angle = (leg / 3) * Math.PI * 2;
-        createMesh(runwayGroup, new THREE.CylinderGeometry(0.012, 0.016, 0.95, 6), tripodMat, [px + Math.cos(angle) * 0.22, 0.42, pz + Math.sin(angle) * 0.22], [Math.sin(angle) * 0.6, 0, -Math.cos(angle) * 0.6], [1, 1, 1], false, false);
+        createMesh(runwayGroup, new THREE.CylinderGeometry(0.011, 0.015, 0.86, 6), tripodMat, [px + Math.cos(angle) * 0.2, 0.38, pz + Math.sin(angle) * 0.2], [Math.sin(angle) * 0.55, 0, -Math.cos(angle) * 0.55], [1, 1, 1], false, false);
       }
-      const cam = createMesh(runwayGroup, new THREE.BoxGeometry(0.2, 0.15, 0.16), envMaterial('#17191e', 0.38, 0.35), [px, 1.3, pz], [0, 0, 0], [1, 1, 1], true, true);
+      const cam = createMesh(runwayGroup, new THREE.BoxGeometry(0.14, 0.1, 0.11), envMaterial('#17191e', 0.38, 0.35), [px, 1.14, pz], [0, facing, 0], [1, 1, 1], true, true);
       cam.name = 'press-camera';
-      createMesh(runwayGroup, new THREE.CylinderGeometry(0.055, 0.065, 0.22, 14), envMaterial('#101216', 0.28, 0.4), [px, 1.3, pz - 0.16], [Math.PI / 2, 0, 0], [1, 1, 1], true, true);
-      const flash = createMesh(runwayGroup, new THREE.BoxGeometry(0.12, 0.08, 0.08), emissiveMaterial('#fff1d2', 0.4), [px + 0.05, 1.45, pz + 0.04], [0, 0, 0], [1, 1, 1], false, false);
+      createMesh(runwayGroup, new THREE.CylinderGeometry(0.036, 0.045, 0.16, 14), envMaterial('#101216', 0.28, 0.4), [px + Math.sin(facing) * -0.11, 1.14, pz - 0.12], [Math.PI / 2, 0, facing], [1, 1, 1], true, true);
+      const flash = createMesh(runwayGroup, new THREE.BoxGeometry(0.08, 0.055, 0.055), emissiveMaterial('#fff1d2', 0.4), [px + 0.03, 1.25, pz + 0.03], [0, 0, 0], [1, 1, 1], false, false);
       flash.name = 'press-flash';
     }
 
     // Spotlights with visible fixtures and beams
     const spotConfigs = [
-      { x: -2.9, z: -6.4, color: '#ffe3bd', tiltX: 0.52, tiltZ: -0.28, intensity: 240 },
-      { x: 2.9, z: -5.2, color: '#e6ecff', tiltX: 0.48, tiltZ: 0.3, intensity: 220 },
-      { x: -2.4, z: -1.2, color: '#ffe8cc', tiltX: 0.42, tiltZ: -0.2, intensity: 200 },
-      { x: 2.4, z: 0.4, color: '#f2dcf5', tiltX: 0.4, tiltZ: 0.22, intensity: 190 },
-      { x: 0, z: 2.2, color: '#fff2d9', tiltX: 0.5, tiltZ: 0, intensity: 210 },
+      { x: -2.9, z: -6.4, color: '#ffe3bd', tiltX: 0.52, tiltZ: -0.28, intensity: 150 },
+      { x: 2.9, z: -5.2, color: '#e6ecff', tiltX: 0.48, tiltZ: 0.3, intensity: 140 },
+      { x: -2.4, z: -1.2, color: '#ffe8cc', tiltX: 0.42, tiltZ: -0.2, intensity: 128 },
+      { x: 2.4, z: 0.4, color: '#f2dcf5', tiltX: 0.4, tiltZ: 0.22, intensity: 124 },
+      { x: 0, z: 2.2, color: '#fff2d9', tiltX: 0.5, tiltZ: 0, intensity: 136 },
     ];
     for (const config of spotConfigs) {
       const fixture = new THREE.Group();
@@ -1292,7 +1321,7 @@ diffuseColor.rgb = crowdColor;`);
       const character = createCharacter(appearance, {
         outfit: product.design, clip: 'idle', expression: index % 2 === 0 ? 'confident' : 'serious', lod: 'high',
       });
-      character.root.position.set((index - 1.5) * 0.5, RUNWAY_TOP + 0.01, RUNWAY_START_Z + index * 0.34);
+      character.root.position.set((index - 1.5) * 0.62, RUNWAY_TOP + 0.01, RUNWAY_START_Z + index * 0.3);
       character.root.rotation.y = 0;
       runwayModelsGroup.add(character.root);
       runwayRuntimes.push({ character, lastClip: 'idle', index });
@@ -1308,7 +1337,7 @@ diffuseColor.rgb = crowdColor;`);
       runtime.character.setClip('idle', 0.2);
       runtime.lastClip = 'idle';
       runtime.character.root.visible = true;
-      runtime.character.root.position.set((runtime.index - 1.5) * 0.5, RUNWAY_TOP + 0.01, RUNWAY_START_Z + runtime.index * 0.34);
+      runtime.character.root.position.set((runtime.index - 1.5) * 0.62, RUNWAY_TOP + 0.01, RUNWAY_START_Z + runtime.index * 0.3);
       runtime.character.root.rotation.y = 0;
     });
   }
@@ -1362,7 +1391,7 @@ diffuseColor.rgb = crowdColor;`);
       const root = runtime.character.root;
       const startX = (index - 1.5) * 0.5;
       const slotX = (index - 1.5) * 0.62;
-      const zStart = RUNWAY_START_Z + index * 0.34;
+      const zStart = RUNWAY_START_Z + index * 0.3;
       let clip: AnimationClipId = 'idle';
       let x = startX;
       let z = zStart;
@@ -1376,8 +1405,8 @@ diffuseColor.rgb = crowdColor;`);
         else if (index === 1) clip = prep < 0.55 ? 'pose' : 'idle';
         else if (index === 2) clip = prep < 0.5 ? 'examine' : 'idle';
         else clip = 'idle';
-        x = startX;
-        z = zStart - 1.25;
+        x = (index - 1.5) * 0.58;
+        z = -10.18 + index * 0.2;
         rotY = index % 2 === 0 ? 0.35 : -0.25;
         if (activeIndex < 0) { activeIndex = index; activePhase = 'prep'; activeProgUpdate(activeProgress, prep); }
       } else if (t < 0) {
@@ -1443,45 +1472,52 @@ diffuseColor.rgb = crowdColor;`);
       activeModelPosition.set(activeRuntime.character.root.position.x, activeRuntime.character.root.position.y + 1.15, activeRuntime.character.root.position.z);
     }
 
-    // Cinematic camera choreography
+    // Cinematic camera choreography (offsets adapt to portrait phones so the model stays framed)
     if (runwayCameraMode === 'auto') {
       controls.enabled = false;
+      const viewAspect = (host.clientWidth || 1) / Math.max(1, host.clientHeight || 1);
+      const narrow = viewAspect < 0.92;
+      const sideScale = narrow ? 0.52 : 1;
+      const distScale = narrow ? 1.2 : 1;
       let desiredPos: THREE.Vector3;
       let desiredLook: THREE.Vector3;
       if (showTime < prepDuration) {
-        // Establishing view toward backstage dressing area through portal
+        // Slow crane down the runway centre toward the backstage dressing area
         const t = showTime / prepDuration;
-        desiredPos = new THREE.Vector3(2.6 - t * 4.4, 2.6, -4.2 - t * 1.8);
-        desiredLook = new THREE.Vector3(-0.2, 1.85, -10.1);
+        desiredPos = new THREE.Vector3(0.55 - t * 0.9, 2.95 - t * 0.45, 1.9 - t * 5.6);
+        desiredLook = new THREE.Vector3(-0.1, 1.8, -10.2);
       } else if (showTime < prepDuration + 3.0) {
         // Wide establishing shot of entire runway and brand screen
         const t = (showTime - prepDuration) / 3.0;
-        desiredPos = new THREE.Vector3(-3.3 + t * 2.2, 3.55, 6.9);
+        desiredPos = new THREE.Vector3((-3.3 + t * 2.2) * (narrow ? 0.55 : 1), 3.55, 6.9 + (narrow ? 1.1 : 0));
         desiredLook = new THREE.Vector3(0, 1.8, -2.6);
       } else if (activePhase === 'walk' && activeRuntime) {
         const p = activeProgress;
         const px = activeModelPosition.x;
         const pz = activeModelPosition.z;
         if (p < 0.28) {
-          desiredPos = new THREE.Vector3(px + 2.9, 2.2, pz + 4.4);
+          desiredPos = new THREE.Vector3(px + 2.9 * sideScale, 2.2, pz + 4.4 * distScale);
           desiredLook = new THREE.Vector3(px, activeModelPosition.y, pz - 0.2);
         } else {
-          desiredPos = new THREE.Vector3(px + 2.1, 1.56, Math.min(5.9, pz + 3.7));
-          desiredLook = new THREE.Vector3(px * 0.7, activeModelPosition.y - 0.06, pz);
+          desiredPos = new THREE.Vector3(px + 2.1 * sideScale, 1.56, Math.min(6.6, pz + 3.7 * distScale));
+          desiredLook = new THREE.Vector3(px * (narrow ? 1 : 0.7), activeModelPosition.y - 0.06, pz);
         }
       } else if (activePhase === 'pose' && activeRuntime) {
         const side = activeIndex % 2 === 0 ? 1 : -1;
-        desiredPos = new THREE.Vector3(side * 1.15, 1.35, RUNWAY_FRONT_Z + 2.75);
-        desiredLook = new THREE.Vector3(activeModelPosition.x * 0.8, activeModelPosition.y - 0.02, RUNWAY_FRONT_Z);
+        desiredPos = new THREE.Vector3(side * 1.15 * sideScale, 1.35, RUNWAY_FRONT_Z + 2.75 * distScale);
+        desiredLook = new THREE.Vector3(activeModelPosition.x * (narrow ? 1 : 0.8), activeModelPosition.y - 0.02, RUNWAY_FRONT_Z);
         if (activeProgress > 0.55) {
-          desiredPos = new THREE.Vector3(side * 0.9, 1.3, RUNWAY_FRONT_Z + 2.2);
+          desiredPos = new THREE.Vector3(side * 0.9 * sideScale, 1.3, RUNWAY_FRONT_Z + 2.2 * distScale);
         }
       } else if (activePhase === 'turn' && activeRuntime) {
-        desiredPos = new THREE.Vector3(-2.4, 1.75, RUNWAY_FRONT_Z + 2.8);
+        desiredPos = new THREE.Vector3(-2.4 * sideScale, 1.75, RUNWAY_FRONT_Z + 2.8 * distScale);
         desiredLook = new THREE.Vector3(activeModelPosition.x, activeModelPosition.y - 0.05, RUNWAY_FRONT_Z);
       } else if (activePhase === 'walkback' && activeRuntime) {
-        desiredPos = new THREE.Vector3(3.4, 2.25, -1.4);
-        desiredLook = new THREE.Vector3(activeModelPosition.x - 0.2, activeModelPosition.y - 0.05, activeModelPosition.z);
+        // Tracking shot following the model back down the runway toward the backstage
+        const mx = activeModelPosition.x;
+        const mz = activeModelPosition.z;
+        desiredPos = new THREE.Vector3(mx + 1.15 * sideScale, 2.35, mz + 2.35 * distScale);
+        desiredLook = new THREE.Vector3(mx, activeModelPosition.y - 0.08, mz - 0.15);
       } else {
         desiredPos = new THREE.Vector3(Math.sin(showTime * 0.14) * 3.4, 3.1, 7.2);
         desiredLook = new THREE.Vector3(0, 1.45, -1.4);
@@ -1780,7 +1816,7 @@ diffuseColor.rgb = crowdColor;`);
       fillLight.color.set('#6d7ca8'); fillLight.intensity = 0.32;
       rimLight.color.set('#ffd9a8'); rimLight.intensity = 0.65;
       studioFill.intensity = 0.05;
-      renderer.toneMappingExposure = 1.08;
+      renderer.toneMappingExposure = 0.94;
       scene.environmentIntensity = 0.24;
       scene.background = new THREE.Color('#07090d');
     }

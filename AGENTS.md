@@ -19,8 +19,8 @@
 - `src/style.css` — desktop two-column layout plus mobile bottom-sheet layout at ≤960 px.
 - `public/models/facecap.glb`, `public/basis/` — bundled Three.js example face model (Face Cap) and KTX2 transcoder.
 - `test/*.ts` — 33 node:test suites.
-- `android/` — Capacitor 8.7.2 shell, versionName `0.4.0`, versionCode 4.
-- `docs/`, `artifacts/v0.4.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
+- `android/` — Capacitor 8.7.2 shell, versionName `0.4.1`, versionCode 5.
+- `docs/`, `artifacts/v0.4.1/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
 
 ## Invariants
 

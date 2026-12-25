@@ -371,6 +371,13 @@ export function addTorso(ctx: BuildContext, options: TorsoOptions): TorsoInfo {
   let topY = frame.shoulderY + 0.03;
   let neckRx = 0.066 + ease * 0.35;
   let neckRz = 0.062 + ease * 0.35;
+  const structuredCollar = collar === 'classic' || collar === 'mandarin' || collar === 'lapel' || collar === 'shawl' || collar === 'turtleneck';
+  if (neckline !== 'collared' && !structuredCollar) {
+    // Broader shoulder straps / neckline rim for dresses, tees and blouses so the bodice
+    // covers the shoulders cleanly instead of reading as strapless
+    neckRx = 0.084 + ease * 0.35;
+    neckRz = 0.074 + ease * 0.35;
+  }
   if (neckline === 'boat') {
     neckRx = 0.125 + ease;
     neckRz = 0.061 + ease * 0.4;
@@ -481,11 +488,11 @@ function necklineDrop(neckline: NecklineId, theta: number, y: number, startBlend
   const heightWeight = smooth(y, startBlend, topY);
   const front = Math.max(0, Math.cos(theta));
   const back = Math.max(0, -Math.cos(theta));
-  if (neckline === 'v-neck') return 0.088 * Math.pow(front, 2.7) * heightWeight + 0.03 * Math.pow(back, 1.8) * heightWeight;
-  if (neckline === 'scoop') return 0.058 * Math.pow(front, 1.12) * heightWeight + 0.03 * Math.pow(back, 1.2) * heightWeight;
+  if (neckline === 'v-neck') return 0.078 * Math.pow(front, 2.7) * heightWeight + 0.03 * Math.pow(back, 1.8) * heightWeight;
+  if (neckline === 'scoop') return 0.048 * Math.pow(front, 1.12) * heightWeight + 0.03 * Math.pow(back, 1.2) * heightWeight;
   if (neckline === 'sweetheart') {
     const lobes = 0.5 + 0.5 * Math.cos(theta * 2.7);
-    return (0.046 + 0.02 * lobes) * Math.pow(front, 1.35) * heightWeight + 0.02 * back * heightWeight;
+    return (0.03 + 0.014 * lobes) * Math.pow(front, 1.35) * heightWeight + 0.02 * back * heightWeight;
   }
   if (neckline === 'boat') return 0.016 * (front + back) * heightWeight;
   if (neckline === 'crew' || neckline === 'collared') return 0.012 * Math.pow(front, 2) * heightWeight;
@@ -781,9 +788,11 @@ export function addSleeves(ctx: BuildContext, options: SleeveOptions = {}): void
     const rElbow = frame.upperArmRadius * 0.78 + ease + 0.014;
     const rWrist = frame.lowerArmRadius * 0.68 + ease + 0.01;
 
+    // Shoulder cap stays anchored to the chest so it always bridges the torso and sleeve
+    // even when the arm rotates, preventing skin poking through at the shoulder seam.
     const capGeo = new THREE.SphereGeometry(rShoulder * 1.02, 22, 14);
-    capGeo.scale(0.95, 0.86, 0.96);
-    addMeshPart(ctx, `shoulder${side}`, capGeo, material, 'sleeve', start.x - sign * 0.045, start.y + 0.018, start.z);
+    capGeo.scale(0.94, 0.78, 0.94);
+    addMeshPart(ctx, 'chest', capGeo, material, 'sleeve', start.x - sign * 0.042, start.y + 0.004, start.z);
 
     if (sleeve === 'cap' || sleeve === 'short') {
       const length = sleeve === 'cap' ? Math.min(0.14, upperLen * 0.36) : Math.min(0.23, upperLen * 0.56);
@@ -1274,7 +1283,7 @@ export function addDrapedRibbon(
   pathPoints: THREE.Vector3[],
   width: number,
   material: THREE.Material,
-  options: { normal?: THREE.Vector3; kind?: GarmentPartKind; borderColor?: string; folds?: number; segments?: number; taper?: number; simulate?: boolean } = {},
+  options: { normal?: THREE.Vector3; kind?: GarmentPartKind; borderColor?: string; folds?: number; segments?: number; taper?: number; simulate?: boolean; simulatePinRows?: number } = {},
 ): THREE.Mesh | null {
   const normal = options.normal ?? new THREE.Vector3(0, 0, 1);
   const segments = options.segments ?? 36;
@@ -1303,7 +1312,7 @@ export function addDrapedRibbon(
   const geometry = gridGeometry(rows);
   if (geometry.getAttribute('position').count === 0) return null;
   const mesh = addPart(ctx, anchor, geometry, material, options.kind ?? 'drape');
-  if (options.simulate) mesh.userData.clothSim = { rows: segments + 1, cols };
+  if (options.simulate) mesh.userData.clothSim = { rows: segments + 1, cols, pinRows: options.simulatePinRows ?? 1 };
   if (options.borderColor && !options.simulate) {
     const borderMat = threadMaterial(options.borderColor);
     for (const sideIndex of [0, cols - 1]) {

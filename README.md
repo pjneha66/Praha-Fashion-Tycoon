@@ -1,6 +1,6 @@
-# Praha Fashion Tycoon v0.4.0
+# Praha Fashion Tycoon v0.4.1
 
-> Release status: **v0.4.0 release candidate (pre-release)** — Android release signing is not configured; an unsigned release APK and a debug-signed installable APK are provided. See [docs/RELEASE_NOTES_v0.4.0.md](docs/RELEASE_NOTES_v0.4.0.md).
+> Release status: **v0.4.1 release candidate (pre-release)** — Android release signing is not configured; an unsigned release APK and a debug-signed installable APK are provided. See [docs/RELEASE_NOTES_v0.4.1.md](docs/RELEASE_NOTES_v0.4.1.md).
 
 An offline-capable 3D fashion-business simulator built with TypeScript, Vite, Three.js, a Web Worker simulation and Capacitor Android. Garments, fabrics and most of the character are generated procedurally in code; the face uses a bundled morph-target head model (Face Cap, from the Three.js examples) with ARKit-style blendshapes for expressions, tinted to match the body skin tone, with procedural PBR eyes. Draped garment panels (dress drape, saree pallu, lehenga dupatta, wedding veil) run a lightweight Verlet cloth simulation with body-collision capsules.
 
@@ -80,8 +80,8 @@ Designs are stored on each product as a `GarmentDesign` (see `src/fashion.ts`). 
 - Quality presets (Auto/High/Medium/Low), adaptive pixel ratio based on measured wall-clock FPS, battery-saving mode (30 FPS cap, 0.85× pixel cap, shadows off), and low-memory mode are available under **Reports → Performance & battery**.
 - Graphics context loss triggers a scene rebuild while preserving UI and game state; the page pauses rendering when hidden and resumes on return.
 - Saves use IndexedDB with localStorage fallback. Version-1 saves migrate automatically; legacy version-2 saves without design fields are normalized with default cotton designs that preserve their original colour, category, price and production cost. Save schema remains version 2.
-- In production the service worker (`cache v4`) caches the app shell and same-origin assets on demand for offline play, including the face model and KTX2 transcoder fetched at runtime.
-- Android: Capacitor app `com.praha.fashiontycoon`, version `0.4.0` (code 4), minSdk 24, target/compileSdk 36, branded adaptive/round/legacy icons and portrait/landscape splash screens. Native `MainActivity.onBackPressed` calls `window.__prahaHandleBack()` to return to the atelier before exiting. The bundle contains no native ABI libraries, so the APK is architecture-independent (ARM64 compatible).
+- In production the service worker (`cache v5`) caches the app shell and same-origin assets on demand for offline play, including the face model and KTX2 transcoder fetched at runtime.
+- Android: Capacitor app `com.praha.fashiontycoon`, version `0.4.1` (code 5), minSdk 24, target/compileSdk 36, branded adaptive/round/legacy icons and portrait/landscape splash screens. Native `MainActivity.onBackPressed` calls `window.__prahaHandleBack()` to return to the atelier before exiting. The bundle contains no native ABI libraries, so the APK is architecture-independent (ARM64 compatible).
 
 ## Verification
 
@@ -89,14 +89,14 @@ See [docs/TEST_REPORT.md](docs/TEST_REPORT.md) and [docs/PERFORMANCE.md](docs/PE
 
 - `npm test`: **33/33 passing**.
 - `npm run typecheck`: passed.
-- `npm run build`: passed (production chunks: entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,393.50 kB / 392.03 kB gzip; bundled `models/facecap.glb` 325 KB and `basis/` transcoder 570 KB).
+- `npm run build`: passed (production chunks: entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,395.67 kB; bundled `models/facecap.glb` 325 KB and `basis/` transcoder 570 KB).
 - `npm run android:sync`: passed.
 - Gradle `clean assembleDebug assembleRelease --no-daemon`: **BUILD SUCCESSFUL** (JDK 21, Build-Tools 36.0.0).
-- APK verification: package `com.praha.fashiontycoon`, label `Praha Fashion Tycoon`, versionName `0.4.0`, versionCode `4`, minSdk 24, target/compileSdk 36, launch activity `com.praha.fashiontycoon.MainActivity`, zip integrity OK; debug APK verifies with APK Signature Scheme v2 using the Android Debug certificate; release APK is unsigned (release candidate).
-  - `PrahaFashionTycoon-v0.4.0-universal-debug.apk` — 5,813,828 bytes — SHA-256 `df09596f9573b4c79274134969054a709530c39be8a1f18361cb5d2b1b67724a`
-  - `PrahaFashionTycoon-v0.4.0-universal-release-unsigned.apk` — 4,479,940 bytes — SHA-256 `c8e99d9e0c4537f0009978f92c4326628cc3e5a8ced9a964af8e8e643542c828`
+- APK verification: package `com.praha.fashiontycoon`, label `Praha Fashion Tycoon`, versionName `0.4.1`, versionCode `5`, minSdk 24, target/compileSdk 36, launch activity `com.praha.fashiontycoon.MainActivity`, zip integrity OK; debug APK verifies with APK Signature Scheme v2 using the Android Debug certificate; release APK is unsigned (release candidate).
+  - `PrahaFashionTycoon-v0.4.1-universal-debug.apk` — 5,814,668 bytes — SHA-256 `b91e3a2230bb4a56eb589ad46bebb902cd3ae013212a141988ff6844b70bbe30`
+  - `PrahaFashionTycoon-v0.4.1-universal-release-unsigned.apk` — 4,480,636 bytes — SHA-256 `3eac9812b7fdcb98b113e755fd7110fcebb624104f25b7578bc8184f94547d4c`
 - Browser verification on this Mac (WebGL2, 1280×800): app loads with scanned face model, no console errors on load, 60 FPS reported in studio and runway; portrait skin-tone match, simulated lehenga/saree drapes, single-draw-call runway crowd and arrow-key walking were inspected and captured into `docs/screenshots/`; mobile bottom-sheet layout was inspected at 393×852.
-- Graphify code graph refreshed after the rebuild: 794 nodes, 2,178 edges, 45 communities.
+- Graphify code graph refreshed after the rebuild: 796 nodes, 2,184 edges, 47 communities.
 
 ## Android build
 
@@ -121,10 +121,10 @@ Outputs:
 - `android/app/build/outputs/apk/debug/app-debug.apk` (signed with the debug key, installable)
 - `android/app/build/outputs/apk/release/app-release-unsigned.apk` (unsigned release build)
 - Verified delivery copies:
-  - `artifacts/v0.4.0/PrahaFashionTycoon-v0.4.0-universal-debug.apk`
-  - `artifacts/v0.4.0/PrahaFashionTycoon-v0.4.0-universal-release-unsigned.apk`
-  - `artifacts/v0.4.0/SHA256SUMS.txt`
-  - `artifacts/v0.4.0/RELEASE-NOTES-v0.4.0.md`
+  - `artifacts/v0.4.1/PrahaFashionTycoon-v0.4.1-universal-debug.apk`
+  - `artifacts/v0.4.1/PrahaFashionTycoon-v0.4.1-universal-release-unsigned.apk`
+  - `artifacts/v0.4.1/SHA256SUMS.txt`
+  - `artifacts/v0.4.1/RELEASE-NOTES-v0.4.1.md`
 - The APK contains no native ABI libraries, so the single universal APK is architecture-independent and ARM64-compatible.
 
 ## Deliverables
@@ -133,9 +133,9 @@ Outputs:
 - Gameplay screenshots in [docs/screenshots](docs/screenshots)
 - Test report: [docs/TEST_REPORT.md](docs/TEST_REPORT.md)
 - Performance report: [docs/PERFORMANCE.md](docs/PERFORMANCE.md)
-- Release notes: [docs/RELEASE_NOTES_v0.4.0.md](docs/RELEASE_NOTES_v0.4.0.md)
+- Release notes: [docs/RELEASE_NOTES_v0.4.1.md](docs/RELEASE_NOTES_v0.4.1.md)
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
-- Android APKs and checksums in [artifacts/v0.4.0](artifacts/v0.4.0)
+- Android APKs and checksums in [artifacts/v0.4.1](artifacts/v0.4.1)
 - Updated project graph locally in `graphify-out/` (regenerated with Graphify, ignored by Git)
 
 ## Known limitations
