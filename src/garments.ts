@@ -9,36 +9,40 @@ import {
 import { normalizeAppearance, type AnchorId, type CharacterAppearance } from './body.ts';
 import { logoMaterial } from './fabrics.ts';
 import {
+  addBackYoke,
   addBeltBand,
   addBottoms,
   addCurvePart,
   addDrapedRibbon,
   addEmbroideryBand,
+  addFrontPlacketAndButtons,
+  addInstancedBeads,
+  addNecklineAndCollar,
   addPart,
+  addSewnPocketOnTorso,
+  addSharedTransformedPart,
   addSkirt,
   addSleeves,
-  addThinBorderBand,
   addTorso,
-  addTorso as addUpperTorso,
   createBuildContext,
   decorateTorso,
   disposeBuildContext,
   garmentSignature,
   hardwareMaterial,
   hexMix,
-  latheOverskirt,
+  sharedGeometry,
   threadMaterial,
   torsoRadiusAt,
-  type BottomsInfo,
+  veilMaterial,
   type BuildContext,
-  type DecorTorsoOptions,
   type GarmentPart,
   type TorsoInfo,
 } from './garments-core.ts';
 import {
   countGeometry,
-  extrudePolygon,
+  ellipsePoints,
   frontSurfaceZ,
+  gridGeometry,
   loftGeometry,
   ribbonGeometry,
   transformGeometry,
@@ -64,7 +68,7 @@ function hemBaseline(ctx: BuildContext, baselineY: number, amplitude = 0.45): nu
   return baselineY - (ctx.design.garmentLength - garment.defaultLength) * amplitude;
 }
 
-function pantsEndY(ctx: BuildContext, kind: 'jeans' | 'trousers' | 'shorts' | 'sportShorts'): number {
+function pantsEndY(ctx: BuildContext, kind: 'jeans' | 'trousers' | 'shorts' | 'sportShorts' | 'churidar'): number {
   const { frame, design } = ctx;
   const garment = GARMENTS[design.garment];
   const ratio = design.garmentLength / Math.max(0.01, garment.defaultLength);
@@ -76,699 +80,772 @@ function pantsEndY(ctx: BuildContext, kind: 'jeans' | 'trousers' | 'shorts' | 's
     const base = frame.kneeY + 0.17;
     return clamp(base - (ratio - 1) * 0.24, frame.kneeY + 0.04, frame.hipJointY - 0.08);
   }
-  const base = frame.ankleY + 0.025;
+  if (kind === 'churidar') {
+    return clamp(frame.ankleY + 0.015 - (ratio - 1) * 0.12, 0.02, frame.kneeY - 0.02);
+  }
+  const base = frame.ankleY + 0.012;
   if (ratio < 1) return clamp(base + (frame.kneeY + 0.08 - base) * clamp((1 - ratio) / 0.45, 0, 1), base, frame.kneeY + 0.08);
-  return clamp(base - Math.min(0.075, (ratio - 1) * 0.18), 0.018, base);
+  return clamp(base - Math.min(0.065, (ratio - 1) * 0.16), 0.012, base);
 }
 
-function decorateWithToggles(
-  ctx: BuildContext,
-  info: TorsoInfo,
-  overrides: DecorTorsoOptions = {},
-): void {
-  const { design } = ctx;
-  decorateTorso(ctx, info, {
-    pattern: true,
-    logo: true,
-    embroidery: true,
-    buttons: design.buttons ? true : false,
-    zipper: design.zipper,
-    pockets: true,
-    belt: design.belt,
-    ...overrides,
-  });
+function skirtHemY(ctx: BuildContext, baseY: number, amplitude = 0.62): number {
+  const garment = GARMENTS[ctx.design.garment];
+  return clamp(baseY + (1 - ctx.design.garmentLength / Math.max(0.01, garment.defaultLength)) * amplitude + (ctx.design.garmentLength - garment.defaultLength) * 0.1, 0.012, ctx.frame.hipJointY - 0.08);
 }
 
-function addFrontPlacket(ctx: BuildContext, info: TorsoInfo, width = 0.03, bottomGap = 0.03, topGap = 0.035): void {
-  const top = info.topY - topGap;
-  const bottom = info.bottomY + bottomGap;
-  if (top <= bottom + 0.05) return;
-  const points: THREE.Vector3[] = [];
-  for (let i = 0; i <= 6; i++) {
-    const y = bottom + (top - bottom) * (i / 6);
-    points.push(new THREE.Vector3(0, y, info.frontZAt(y, 0) + 0.014));
-  }
-  addPart(ctx, info.anchor, ribbonGeometry(points, width, new THREE.Vector3(0, 0, 1), { normalOffset: 0.0015 }), ctx.baseMat, 'detail');
-  const trim = threadMaterial(hexMix(ctx.design.color, '#f0e8da', 0.3));
-  for (const offset of [-width * 0.46, width * 0.46]) {
-    const edge = points.map((point, index) => {
-      const t = index / 6;
-      const y = bottom + (top - bottom) * t;
-      return new THREE.Vector3(offset, y, info.frontZAt(y, offset) + 0.021);
+function addSash(ctx: BuildContext, info: TorsoInfo, color: string, width = 0.034, tails = true): void {
+  const { frame } = ctx;
+  const y = frame.waistY + 0.008;
+  const radius = info.radiusAt(y);
+  const mat = threadMaterial(color);
+  const band = loftGeometry([
+    { y: y - width / 2, rx: radius.rx + 0.005, rz: radius.rz + 0.005 },
+    { y, rx: radius.rx + 0.0065, rz: radius.rz + 0.0065 },
+    { y: y + width / 2, rx: radius.rx + 0.005, rz: radius.rz + 0.005 },
+  ], { segments: 38 });
+  addPart(ctx, info.anchor, band, mat, 'trim');
+  const knotZ = info.frontZAt(y, 0.026) + 0.012;
+  const knot = addMeshSphere(ctx, info.anchor, mat, [0.026, y, knotZ], [0.024, 0.016, 0.011]);
+  if (!tails) return;
+  void knot;
+  for (const side of [-1, 1]) {
+    const tailPoints = [
+      new THREE.Vector3(0.026 + side * 0.006, y - 0.012, knotZ),
+      new THREE.Vector3(0.036 + side * 0.022, y - 0.11, info.frontZAt(y - 0.1, 0.036 + side * 0.018) + 0.016),
+      new THREE.Vector3(0.03 + side * 0.035, y - 0.22, info.frontZAt(y - 0.2, 0.03 + side * 0.03) + 0.022),
+    ];
+    addDrapedRibbon(ctx, info.anchor, tailPoints, width * 1.15, mat, {
+      folds: 0.004, segments: 12, kind: 'detail', taper: 0.25,
     });
-    addCurvePart(ctx, info.anchor, edge, 0.0017, trim, 'trim');
   }
 }
 
-function addWeltPocket(
+function addMeshSphere(
   ctx: BuildContext,
-  info: TorsoInfo,
-  xCenter: number,
-  y: number,
-  width = 0.085,
-  openingMaterial: THREE.Material = hardwareMaterial('dark'),
-): void {
-  const points: THREE.Vector3[] = [];
-  for (let i = 0; i <= 4; i++) {
-    const x = xCenter - width / 2 + (width * i) / 4;
-    points.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.013));
-  }
-  addPart(ctx, info.anchor, ribbonGeometry(points, 0.014, new THREE.Vector3(0, 0, 1), { normalOffset: 0.002 }), openingMaterial, 'detail');
-  const stitch = threadMaterial(hexMix(ctx.design.color, '#f1e9dc', 0.3));
-  const stitchPoints = points.map((p) => new THREE.Vector3(p.x, p.y - 0.015, info.frontZAt(p.y - 0.015, p.x) + 0.016));
-  addCurvePart(ctx, info.anchor, stitchPoints, 0.0018, stitch, 'trim');
-}
-
-function addBackVent(ctx: BuildContext, info: TorsoInfo): void {
-  const points: THREE.Vector3[] = [];
-  const top = Math.min(info.topY - 0.12, ctx.frame.waistY - 0.03);
-  const bottom = info.bottomY + 0.015;
-  if (top <= bottom + 0.03) return;
-  for (let i = 0; i <= 4; i++) {
-    const y = bottom + (top - bottom) * (i / 4);
-    const r = info.radiusAt(y);
-    points.push(new THREE.Vector3(0, y, -(r.rz + 0.005)));
-  }
-  addCurvePart(ctx, info.anchor, points, 0.0028, threadMaterial(hexMix(ctx.design.color, '#1a1512', 0.42)), 'trim');
-}
-
-function addSideStripe(
-  ctx: BuildContext,
-  info: TorsoInfo,
+  anchor: TorsoInfo['anchor'],
   material: THREE.Material,
-  side: -1 | 1,
-): void {
-  const points: THREE.Vector3[] = [];
-  for (const y of [info.bottomY + 0.02, ctx.frame.waistY, ctx.frame.chestY, frameTop(info)]) {
-    if (y <= info.bottomY + 0.005 || y >= info.topY - 0.02) continue;
-    const r = info.radiusAt(y);
-    points.push(new THREE.Vector3(side * (r.rx + 0.008), y, 0.008));
-  }
-  addCurvePart(ctx, info.anchor, points, 0.0045, material, 'trim');
+  position: [number, number, number],
+  scale: [number, number, number],
+): THREE.Mesh {
+  const geo = new THREE.SphereGeometry(1, 12, 8);
+  transformGeometry(geo, position, [0, 0, 0], scale);
+  return addPart(ctx, anchor, geo, material, 'detail');
 }
 
-function frameTop(info: TorsoInfo): number {
-  return Math.min(info.topY - 0.014, info.topY - 0.02);
+function addInnerShirtV(ctx: BuildContext, info: TorsoInfo): void {
+  const { frame } = ctx;
+  const mat = hardwareMaterial('shirt');
+  const top = frame.shoulderY + 0.012;
+  const bottom = frame.chestY - 0.055;
+  const rows: THREE.Vector3[][] = [];
+  for (let r = 0; r <= 8; r++) {
+    const t = r / 8;
+    const y = THREE.MathUtils.lerp(top, bottom, t);
+    const halfWidth = THREE.MathUtils.lerp(0.062, 0.004, Math.pow(t, 0.85));
+    const row: THREE.Vector3[] = [];
+    for (let c = 0; c < 5; c++) {
+      const x = (c / 4 - 0.5) * halfWidth * 2;
+      row.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.021));
+    }
+    rows.push(row);
+  }
+  addPart(ctx, info.anchor, gridGeometry(rows), mat, 'lining');
+  // Shirt collar tips visible at the lapel opening
+  for (const side of [-1, 1]) {
+    const collarRows: THREE.Vector3[][] = [];
+    for (let r = 0; r < 3; r++) {
+      const y = frame.shoulderY + 0.024 - r * 0.03;
+      const row: THREE.Vector3[] = [];
+      for (let c = 0; c < 4; c++) {
+        const u = c / 3;
+        const x = side * (0.02 + u * 0.055);
+        row.push(new THREE.Vector3(x, y - r * 0.02, info.frontZAt(y, x) + 0.034 + r * 0.005));
+      }
+      collarRows.push(row);
+    }
+    addPart(ctx, info.anchor, gridGeometry(collarRows, { flip: side < 0 }), mat, 'collar');
+  }
+  const seam = threadMaterial('#d8cfbf');
+  const placketPoints: THREE.Vector3[] = [];
+  for (let i = 0; i <= 3; i++) {
+    const t = i / 3;
+    const y = top - t * 0.08;
+    placketPoints.push(new THREE.Vector3(0, y, info.frontZAt(y, 0) + 0.032));
+  }
+  addCurvePart(ctx, info.anchor, placketPoints, 0.0012, seam, 'trim');
 }
 
-function addHoodieKangarooPocket(ctx: BuildContext, info: TorsoInfo): void {
-  const topY = Math.min(info.topY - 0.08, Math.max(info.bottomY + 0.17, ctx.frame.waistY + 0.02));
-  const bottomY = info.bottomY + 0.015;
-  if (topY <= bottomY + 0.06) return;
-  const rings: LoftRing[] = [];
-  for (const y of [bottomY, (bottomY + topY) / 2, topY]) {
-    const r = info.radiusAt(y);
-    rings.push({ y, rx: r.rx + 0.012, rz: r.rz + 0.012 });
+function addKangarooPocket(ctx: BuildContext, info: TorsoInfo): void {
+  const { frame } = ctx;
+  const top = Math.min(info.topY - 0.16, frame.waistY + 0.015);
+  const bottom = info.bottomY + 0.02;
+  if (top <= bottom + 0.05) return;
+  const rows: THREE.Vector3[][] = [];
+  for (let r = 0; r <= 5; r++) {
+    const t = r / 5;
+    const y = THREE.MathUtils.lerp(top, bottom, t);
+    const widthFactor = 0.1 + t * 0.06;
+    const row: THREE.Vector3[] = [];
+    for (let c = 0; c < 7; c++) {
+      const x = (c / 6 - 0.5) * 2 * widthFactor;
+      row.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.015));
+    }
+    rows.push(row);
   }
-  const mat = ctx.design.pattern !== 'solid' && ctx.design.patternPlacement === 'all' ? ctx.patternMat : ctx.baseMat;
-  addPart(ctx, info.anchor, loftGeometry(rings, { segments: 16, startAngle: -0.78, endAngle: 0.78 }), mat, 'detail');
+  addPart(ctx, info.anchor, gridGeometry(rows), ctx.baseMat, 'detail');
   const seam = threadMaterial(hexMix(ctx.design.color, '#191411', 0.4));
   for (const side of [-1, 1]) {
-    const points: THREE.Vector3[] = [];
-    for (let i = 0; i <= 4; i++) {
-      const t = i / 4;
-      const y = bottomY + (topY - bottomY) * t;
-      const x = side * (0.058 + t * 0.03);
-      points.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.027));
-    }
-    addCurvePart(ctx, info.anchor, points, 0.0028, seam, 'trim');
+    const edge = rows.map((row) => row[side < 0 ? 0 : 6]!.clone().add(new THREE.Vector3(0, 0, 0.002)));
+    addCurvePart(ctx, info.anchor, edge, 0.0015, seam, 'trim');
   }
-  const hem = info.radiusAt(bottomY);
-  addPart(
-    ctx,
-    info.anchor,
-    loftGeometry(
-      [
-        { y: info.bottomY - 0.01, rx: hem.rx + 0.01, rz: hem.rz + 0.01 },
-        { y: info.bottomY + 0.05, rx: hem.rx + 0.016, rz: hem.rz + 0.016 },
-      ],
-      { segments: 30 },
-    ),
-    mat,
-    'trim',
-  );
+  const stitch = rows.map((row) => row[0]!.clone().add(new THREE.Vector3(0.008, -0.004, 0.002)));
+  addCurvePart(ctx, info.anchor, stitch, 0.001, seam, 'trim');
 }
+
+function addMidiBeltCm(ctx: BuildContext, y: number): void {
+  const { frame, design } = ctx;
+  const radius = torsoRadiusAt(frame, y, ctx.ease + 0.01);
+  const beltMat = hardwareMaterial('belt');
+  addPart(ctx, 'pelvis', loftGeometry([
+    { y: y - 0.02, rx: radius.rx + 0.003, rz: radius.rz + 0.003 },
+    { y: y + 0.02, rx: radius.rx + 0.004, rz: radius.rz + 0.004 },
+  ], { segments: 36 }), beltMat, 'detail');
+  addSharedTransformedPart(ctx, 'pelvis', sharedGeometry('buckle-small', () => new THREE.BoxGeometry(0.035, 0.026, 0.008)), [0, y, radius.rz + 0.007], [0, 0, 0], hardwareMaterial('gold'), 'hardware');
+  if (design.belt) addCurvePart(ctx, 'pelvis', ellipsePoints(radius.rx + 0.006, radius.rz + 0.006, y + 0.02, 0, Math.PI * 2, 30), 0.0012, threadMaterial('#caa66a'), 'trim', true);
+}
+
+function decorateLower(ctx: BuildContext, y: number): void {
+  const { design, frame } = ctx;
+  if (design.embroidery > 0) {
+    const radius = torsoRadiusAt(frame, y, ctx.ease + 0.01);
+    addEmbroideryBand(ctx, 'pelvis', y, radius.rx, radius.rz, design.embroidery);
+  }
+  if (design.logo.trim() && design.logoPlacement !== 'chest') {
+    const mat = logoMaterial(design.logo, design.logoColor);
+    const radius = torsoRadiusAt(frame, y + 0.05, ctx.ease + 0.013);
+    const width = 0.12;
+    const height = width * 0.375;
+    const back = design.logoPlacement === 'back';
+    const rows: THREE.Vector3[][] = [];
+    for (let r = 0; r < 2; r++) {
+      const yy = y + 0.05 + height / 2 - r * height;
+      const rr = torsoRadiusAt(frame, yy, ctx.ease + 0.013);
+      const row: THREE.Vector3[] = [];
+      for (let c = 0; c < 4; c++) {
+        const x = (c / 3 - 0.5) * width;
+        const z = frontSurfaceZ(rr.rx, rr.rz, Math.min(Math.abs(x), rr.rx * 0.9));
+        row.push(new THREE.Vector3(x, yy, back ? -z - 0.009 : z + 0.009));
+      }
+      rows.push(row);
+    }
+    addPart(ctx, 'pelvis', gridGeometry(rows, { flip: back }), mat, 'logo');
+    void radius;
+  }
+}
+
+function addSplitTunicLower(ctx: BuildContext, topY: number, bottomY: number): void {
+  const { frame, design } = ctx;
+  const material = design.pattern !== 'solid' && design.patternPlacement === 'all' ? ctx.patternMat : ctx.baseMat;
+  const seam = threadMaterial(hexMix(design.color, '#1f1915', 0.4));
+  const levels = 10;
+  const arcs: Array<[number, number, number]> = [
+    [-1.22, 1.22, 0],
+    [Math.PI - 1.12, Math.PI + 1.12, 1],
+  ];
+  for (const [start, end] of arcs) {
+    const rings: LoftRing[] = [];
+    for (let i = 0; i <= levels; i++) {
+      const t = i / levels;
+      const y = THREE.MathUtils.lerp(topY, bottomY, t);
+      const radius = torsoRadiusAt(frame, Math.max(frame.hipJointY - 0.04, y), ctx.ease + 0.012, 0);
+      const flare = 0.1 * Math.pow(t, 1.3);
+      rings.push({ y, rx: radius.rx + flare, rz: radius.rz + flare, fold: 0.028 * t });
+    }
+    const geometry = loftGeometry(rings, { segments: 34, startAngle: start, endAngle: end, foldCount: 9 });
+    addPart(ctx, 'pelvis', geometry, material, 'body');
+    const leftEdge: THREE.Vector3[] = [];
+    const rightEdge: THREE.Vector3[] = [];
+    for (let i = 0; i <= levels; i++) {
+      const t = i / levels;
+      const y = THREE.MathUtils.lerp(topY, bottomY, t);
+      const radius = torsoRadiusAt(frame, Math.max(frame.hipJointY - 0.04, y), ctx.ease + 0.014, 0);
+      const flare = 0.1 * Math.pow(t, 1.3) + 0.004;
+      leftEdge.push(new THREE.Vector3(Math.sin(start) * (radius.rx + flare), y, Math.cos(start) * (radius.rz + flare)));
+      rightEdge.push(new THREE.Vector3(Math.sin(end) * (radius.rx + flare), y, Math.cos(end) * (radius.rz + flare)));
+    }
+    addCurvePart(ctx, 'pelvis', leftEdge, 0.002, seam, 'trim');
+    addCurvePart(ctx, 'pelvis', rightEdge, 0.002, seam, 'trim');
+  }
+  if (design.embroidery > 0) {
+    const radius = torsoRadiusAt(frame, bottomY + 0.03, ctx.ease + 0.014);
+    addEmbroideryBand(ctx, 'pelvis', bottomY + 0.035, radius.rx, radius.rz, design.embroidery);
+  }
+  const radius = torsoRadiusAt(frame, bottomY + 0.02, ctx.ease + 0.014);
+  addCurvePart(ctx, 'pelvis', ellipsePoints(radius.rx + 0.004, radius.rz + 0.004, bottomY + 0.025, -1.1, 1.1, 26), 0.0013, seam, 'trim');
+  addCurvePart(ctx, 'pelvis', ellipsePoints(radius.rx + 0.004, radius.rz + 0.004, bottomY + 0.025, Math.PI - 1.05, Math.PI + 1.05, 26), 0.0013, seam, 'trim');
+}
+
+// ---------------------------------------------------------------------------
+// Individual garment builders (18 categories)
+// ---------------------------------------------------------------------------
 
 function buildTShirt(ctx: BuildContext): void {
   const { frame } = ctx;
-  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.035, 0.48);
+  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.055, 0.42);
   const info = addTorso(ctx, { bottomY });
   addSleeves(ctx);
-  decorateWithToggles(ctx, info);
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true,
+    buttons: ctx.design.buttons, zipper: ctx.design.zipper,
+    pockets: true, belt: ctx.design.belt,
+  });
 }
 
 function buildPolo(ctx: BuildContext): void {
-  const { frame } = ctx;
-  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.035, 0.48);
-  const info = addTorso(ctx, { bottomY });
-  addSleeves(ctx);
-  addFrontPlacket(ctx, info, 0.034, 0.04, 0.03);
-  decorateWithToggles(ctx, info, {
-    buttons: ctx.design.buttons ? true : false,
-    buttonCount: 3,
+  const { frame, design } = ctx;
+  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.035, 0.3);
+  const info = addTorso(ctx, {
+    bottomY,
+    neckline: 'collared',
+    collar: design.collar === 'none' ? 'classic' : design.collar,
   });
+  addSleeves(ctx);
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: true,
+    zipper: design.zipper, pockets: design.pockets > 0, belt: false,
+    pocketCount: design.pockets,
+  });
+  if (design.pockets > 0) addSewnPocketOnTorso(ctx, info, -0.072, frame.chestY - 0.025, 0.07, 0.075, 'patch');
 }
 
 function buildFormalShirt(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.025, 0.4);
-  const info = addTorso(ctx, { bottomY, extraEase: 0.004 });
-  addSleeves(ctx);
-  addFrontPlacket(ctx, info, 0.032, 0.025, 0.03);
-  const yokePoints: THREE.Vector3[] = [];
-  for (let i = 0; i <= 8; i++) {
-    const theta = Math.PI - 1.15 + (2.3 * i) / 8;
-    const y = frame.shoulderY - 0.085;
-    const r = info.radiusAt(y);
-    yokePoints.push(new THREE.Vector3(Math.sin(theta) * (r.rx + 0.006), y, Math.cos(theta) * (r.rz + 0.006)));
-  }
-  addCurvePart(ctx, info.anchor, yokePoints, 0.0022, threadMaterial(hexMix(design.color, '#1d1814', 0.35)), 'trim');
-  decorateWithToggles(ctx, info, {
-    buttons: design.buttons ? true : false,
-    buttonCount: 5,
+  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.025, 0.2);
+  const info = addTorso(ctx, {
+    bottomY,
+    neckline: 'collared',
+    collar: design.collar === 'none' ? 'classic' : design.collar,
+    extraEase: design.fit === 'relaxed' ? 0.006 : 0,
   });
+  addSleeves(ctx, { sleeve: design.sleeve === 'sleeveless' ? 'long' : design.sleeve });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: true,
+    zipper: design.zipper, pockets: false, belt: design.belt,
+  });
+  addBackYoke(ctx, info);
+  if (design.pockets > 0) addSewnPocketOnTorso(ctx, info, 0.075, frame.chestY - 0.025, 0.075, 0.085, 'patch');
 }
 
 function buildJeans(ctx: BuildContext): void {
-  addBottoms(ctx, { kind: 'jeans', endY: pantsEndY(ctx, 'jeans') });
+  const endY = pantsEndY(ctx, 'jeans');
+  const built = addBottoms(ctx, { kind: 'jeans', endY });
+  decorateLower(ctx, ctx.frame.waistY - 0.08);
+  if (ctx.design.belt) addMidiBeltCm(ctx, ctx.frame.waistY + 0.015);
+  void built;
 }
 
 function buildTrousers(ctx: BuildContext): void {
-  addBottoms(ctx, { kind: 'trousers', endY: pantsEndY(ctx, 'trousers') });
+  const endY = pantsEndY(ctx, 'trousers');
+  addBottoms(ctx, { kind: 'trousers', endY });
+  decorateLower(ctx, ctx.frame.waistY - 0.09);
+  if (ctx.design.belt) addMidiBeltCm(ctx, ctx.frame.waistY + 0.015);
 }
 
 function buildShorts(ctx: BuildContext): void {
-  addBottoms(ctx, { kind: 'shorts', endY: pantsEndY(ctx, 'shorts') });
+  const endY = pantsEndY(ctx, 'shorts');
+  addBottoms(ctx, { kind: 'shorts', endY });
+  decorateLower(ctx, ctx.frame.waistY - 0.04);
 }
 
 function buildHoodie(ctx: BuildContext): void {
-  const { frame } = ctx;
-  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.04, 0.46);
-  const info = addTorso(ctx, { bottomY, extraEase: 0.014 });
-  addSleeves(ctx);
-  addHoodieKangarooPocket(ctx, info);
-  decorateWithToggles(ctx, info, {
-    pockets: true,
-    belt: ctx.design.belt,
+  const { frame, design } = ctx;
+  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.05, 0.38);
+  const info = addTorso(ctx, {
+    bottomY,
+    extraEase: 0.01,
+    neckline: 'crew',
+    collar: design.collar === 'hood' ? 'hood' : design.collar,
   });
+  addSleeves(ctx, { foldOverride: 0.05 });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: false,
+    zipper: design.zipper, pockets: false, belt: design.belt,
+  });
+  addKangarooPocket(ctx, info);
+  // Ribbed hem band
+  const radius = info.radiusAt(bottomY + 0.03);
+  const ribMat = ctx.baseMat;
+  addPart(ctx, info.anchor, loftGeometry([
+    { y: bottomY - 0.005, rx: radius.rx + 0.003, rz: radius.rz + 0.003 },
+    { y: bottomY + 0.04, rx: radius.rx + 0.002, rz: radius.rz + 0.002 },
+  ], { segments: 38 }), ribMat, 'trim');
+  const seam = threadMaterial(hexMix(design.color, '#1f1915', 0.4));
+  for (let i = 0; i < 9; i++) {
+    const theta = (i / 9) * Math.PI * 2;
+    addCurvePart(ctx, info.anchor, [
+      new THREE.Vector3(Math.sin(theta) * (radius.rx + 0.004), bottomY + 0.003, Math.cos(theta) * (radius.rz + 0.004)),
+      new THREE.Vector3(Math.sin(theta) * (radius.rx + 0.004), bottomY + 0.038, Math.cos(theta) * (radius.rz + 0.004)),
+    ], 0.001, seam, 'trim');
+  }
+}
+
+function addOuterTailoring(ctx: BuildContext, bottomY: number, collarOverride: GarmentDesign['collar']): TorsoInfo {
+  const { frame, design } = ctx;
+  const info = addTorso(ctx, {
+    bottomY,
+    extraEase: 0.013,
+    neckline: 'collared',
+    collar: collarOverride === 'none' ? design.collar : collarOverride,
+    skipNeckline: false,
+  });
+  addInnerShirtV(ctx, info);
+  addSleeves(ctx, { foldOverride: 0.018, wristEnd: 0.92 });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: false,
+    zipper: false, pockets: false, belt: false,
+  });
+  return info;
+}
+
+function addTailoredFrontDetails(ctx: BuildContext, info: TorsoInfo, buttonCount: number): void {
+  const { frame, design } = ctx;
+  const seam = threadMaterial(hexMix(design.color, '#1b1613', 0.42));
+  const buttonGeo = sharedGeometry('blazer-button', () => new THREE.CylinderGeometry(0.011, 0.011, 0.004, 14));
+  const closureBottom = Math.max(info.bottomY + 0.12, frame.waistY - 0.08);
+  const closureTop = frame.waistY + 0.09;
+  for (let i = 0; i < buttonCount; i++) {
+    const y = THREE.MathUtils.lerp(closureTop, closureBottom, buttonCount === 1 ? 0.0 : i / (buttonCount - 1));
+    addSharedTransformedPart(ctx, info.anchor, buttonGeo, [0.008, y, info.frontZAt(y, 0.008) + 0.017], [Math.PI / 2, 0, 0], hardwareMaterial('horn'), 'hardware');
+  }
+  // Front edge seams / darts
+  for (const side of [-1, 1]) {
+    const dart: THREE.Vector3[] = [];
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7;
+      const y = THREE.MathUtils.lerp(info.bottomY + 0.04, frame.chestY + 0.03, t);
+      const x = side * (0.085 + (1 - t) * 0.03);
+      dart.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.013));
+    }
+    addCurvePart(ctx, info.anchor, dart, 0.0013, seam, 'trim');
+  }
+  addSewnPocketOnTorso(ctx, info, -0.1, info.bottomY + 0.14, 0.095, 0.06, 'flap');
+  addSewnPocketOnTorso(ctx, info, 0.1, info.bottomY + 0.14, 0.095, 0.06, 'flap');
+  // Back vent seam
+  const ventTop = frame.hipJointY + 0.02;
+  const ventBottom = info.bottomY + 0.02;
+  if (ventBottom < ventTop - 0.04) {
+    const ventPoints = [
+      new THREE.Vector3(0, ventTop, -(info.radiusAt(ventTop).rz + 0.004)),
+      new THREE.Vector3(0, (ventTop + ventBottom) / 2, -(info.radiusAt((ventTop + ventBottom) / 2).rz + 0.004)),
+      new THREE.Vector3(0, ventBottom, -(info.radiusAt(ventBottom).rz + 0.004)),
+    ];
+    addCurvePart(ctx, info.anchor, ventPoints, 0.0016, seam, 'trim');
+  }
+  if (design.zipper) {
+    const zipPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 6; i++) {
+      const y = THREE.MathUtils.lerp(info.bottomY + 0.03, info.topY - 0.06, i / 6);
+      zipPts.push(new THREE.Vector3(0, y, info.frontZAt(y, 0) + 0.014));
+    }
+    addCurvePart(ctx, info.anchor, zipPts, 0.0024, hardwareMaterial('zipper'), 'hardware');
+  }
+  if (design.belt) addBeltBand(ctx, info);
 }
 
 function buildJacket(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const bottomY = hemBaseline(ctx, frame.waistY + 0.03, 0.44);
-  const info = addTorso(ctx, { bottomY, extraEase: 0.018, flareBelowHip: 0.05 });
-  addSleeves(ctx);
-  addFrontPlacket(ctx, info, 0.03, 0.025, 0.035);
-  const hemR = info.radiusAt(info.bottomY + 0.02);
-  addPart(
-    ctx,
-    info.anchor,
-    loftGeometry(
-      [
-        { y: info.bottomY - 0.008, rx: hemR.rx + 0.012, rz: hemR.rz + 0.012 },
-        { y: info.bottomY + 0.052, rx: hemR.rx + 0.017, rz: hemR.rz + 0.017 },
-      ],
-      { segments: 30 },
-    ),
-    ctx.baseMat,
-    'trim',
-  );
+  const bottomY = hemBaseline(ctx, frame.pelvisY + 0.01, 0.62);
+  const info = addTorso(ctx, {
+    bottomY,
+    extraEase: 0.018,
+    neckline: 'collared',
+    collar: design.collar === 'none' ? 'mandarin' : design.collar,
+  });
+  addInnerShirtV(ctx, info);
+  addSleeves(ctx, { foldOverride: 0.036 });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: design.buttons,
+    zipper: true, pockets: true, belt: design.belt,
+  });
+  addTailoredFrontDetails(ctx, info, 0);
+  // Elasticated ribbed hem for streetwear jacket
+  const radius = info.radiusAt(bottomY + 0.025);
+  addPart(ctx, info.anchor, loftGeometry([
+    { y: bottomY - 0.004, rx: radius.rx + 0.003, rz: radius.rz + 0.003 },
+    { y: bottomY + 0.034, rx: radius.rx + 0.002, rz: radius.rz + 0.002 },
+  ], { segments: 38 }), ctx.baseMat, 'trim');
+  const seam = threadMaterial(hexMix(design.color, '#1f1915', 0.42));
   for (const side of [-1, 1]) {
-    addWeltPocket(ctx, info, side * 0.07, Math.min(info.topY - 0.09, frame.chestY + 0.015), 0.072);
+    addSewnPocketOnTorso(ctx, info, side * 0.085, frame.chestY - 0.035, 0.075, 0.07, 'flap');
   }
-  decorateWithToggles(ctx, info, { pockets: true });
+  addCurvePart(ctx, info.anchor, ellipsePoints(radius.rx + 0.004, radius.rz + 0.004, bottomY + 0.034, 0, Math.PI * 2, 38), 0.0012, seam, 'trim', true);
 }
 
 function buildBlazer(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.015, 0.42);
-  const info = addTorso(ctx, { bottomY, extraEase: 0.02, flareBelowHip: 0.07 });
-  addSleeves(ctx);
+  const bottomY = hemBaseline(ctx, frame.pelvisY - 0.11, 0.46);
+  const info = addOuterTailoring(ctx, bottomY, design.collar === 'none' ? 'lapel' : design.collar);
+  addTailoredFrontDetails(ctx, info, 2);
+  // Soft structured shoulder pads
   for (const side of [-1, 1]) {
-    const dartPoints: THREE.Vector3[] = [];
-    for (let i = 0; i <= 4; i++) {
-      const t = i / 4;
-      const y = frame.waistY + 0.04 + t * (frame.chestY - frame.waistY - 0.04);
-      const x = side * (0.058 - t * 0.006);
-      dartPoints.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.011));
-    }
-    addCurvePart(ctx, info.anchor, dartPoints, 0.0022, threadMaterial(hexMix(design.color, '#18130f', 0.45)), 'trim');
-    addWeltPocket(ctx, info, side * 0.08, Math.min(bottomY + 0.13, frame.pelvisY - 0.02), 0.095);
+    const shoulderX = frame.anchor[side < 0 ? 'shoulderL' : 'shoulderR'].x;
+    const padGeo = new THREE.SphereGeometry(0.065, 16, 10);
+    padGeo.scale(1.02, 0.45, 1.1);
+    transformGeometry(padGeo, [shoulderX - side * 0.035, frame.shoulderY - 0.018, 0], [0, 0, 0]);
+    addPart(ctx, info.anchor, padGeo, ctx.baseMat, 'detail');
   }
-  addBackVent(ctx, info);
-  decorateWithToggles(ctx, info, {
-    pattern: true,
-    logo: true,
-    embroidery: true,
-    buttons: design.buttons ? true : false,
-    buttonCount: 2,
-    zipper: design.zipper,
-    pockets: true,
-    belt: design.belt,
-  });
+  if (design.zipper) {
+    addFrontPlacketAndButtons(ctx, info, threadMaterial('#caa66a'));
+  }
 }
 
 function buildSuit(ctx: BuildContext): void {
-  buildBlazer(ctx);
-  addBottoms(ctx, { kind: 'trousers', endY: pantsEndY(ctx, 'trousers') });
+  const { frame, design } = ctx;
+  const jacketBottom = hemBaseline(ctx, frame.pelvisY - 0.1, 0.44);
+  const info = addOuterTailoring(ctx, jacketBottom, 'lapel');
+  addTailoredFrontDetails(ctx, info, 2);
+  // A subtle tie for the full tailored look
+  const tieMat = threadMaterial('#2a343c');
+  const tiePoints = [
+    new THREE.Vector3(0, frame.shoulderY + 0.006, info.frontZAt(frame.shoulderY + 0.006, 0) + 0.038),
+    new THREE.Vector3(0, frame.chestY - 0.01, info.frontZAt(frame.chestY - 0.01, 0) + 0.04),
+    new THREE.Vector3(0, frame.chestY - 0.22, info.frontZAt(frame.chestY - 0.22, 0) + 0.046),
+  ];
+  addDrapedRibbon(ctx, info.anchor, tiePoints, 0.052, tieMat, { kind: 'detail', taper: 0.35, folds: 0.002, segments: 14, borderColor: '#3d4a54' });
+  addBottoms(ctx, { kind: 'trousers', endY: pantsEndY(ctx, 'trousers'), material: ctx.design.pattern !== 'solid' && ctx.design.patternPlacement === 'all' ? ctx.patternMat : ctx.baseMat });
+  decorateLower(ctx, frame.waistY - 0.08);
+  if (design.belt) addMidiBeltCm(ctx, frame.waistY + 0.015);
 }
 
 function buildCoat(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const bottomY = hemBaseline(ctx, frame.kneeY - 0.13, 0.42);
-  const info = addTorso(ctx, { bottomY, extraEase: 0.028, flareBelowHip: 0.36 });
-  addSleeves(ctx);
-  const overlap: THREE.Vector3[] = [];
-  for (let i = 0; i <= 7; i++) {
-    const t = i / 7;
-    const y = info.topY - 0.045 - t * (info.topY - 0.045 - (bottomY + 0.025));
-    const x = 0.07 * (1 - t) + 0.008;
-    overlap.push(new THREE.Vector3(x, y, info.frontZAt(y, x) + 0.014));
-  }
-  addCurvePart(ctx, info.anchor, overlap, 0.0032, threadMaterial(hexMix(design.color, '#1a1411', 0.45)), 'trim');
-  const backTop = frame.waistY - 0.05;
-  const backPoints: THREE.Vector3[] = [];
-  for (let i = 0; i <= 4; i++) {
-    const y = bottomY + 0.015 + ((backTop - bottomY) * i) / 4;
-    const r = info.radiusAt(y);
-    backPoints.push(new THREE.Vector3(0, y, -(r.rz + 0.006)));
-  }
-  addCurvePart(ctx, info.anchor, backPoints, 0.0028, threadMaterial(hexMix(design.color, '#1a1411', 0.4)), 'trim');
-  for (const side of [-1, 1]) {
-    addWeltPocket(ctx, info, side * 0.085, Math.min(frame.pelvisY + 0.02, bottomY + 0.24), 0.1);
-  }
-  decorateWithToggles(ctx, info, {
-    buttons: design.buttons ? 'double' : false,
-    buttonCount: 4,
-    pockets: true,
-    belt: design.belt,
+  const bottomY = hemBaseline(ctx, frame.kneeY + 0.02, 0.5);
+  const info = addTorso(ctx, {
+    bottomY,
+    extraEase: 0.028,
+    flareBelowHip: 0.28,
+    neckline: 'collared',
+    collar: design.collar === 'none' ? 'shawl' : design.collar,
   });
+  addInnerShirtV(ctx, info);
+  addSleeves(ctx, { foldOverride: 0.028 });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: design.buttons,
+    zipper: design.zipper, pockets: design.pockets > 0, belt: false,
+  });
+  addTailoredFrontDetails(ctx, info, design.buttons ? 3 : 2);
+  if (design.belt) addBeltBand(ctx, info);
+  // Sweeping back panel seam and soft folds below waist
+  const seam = threadMaterial(hexMix(design.color, '#1f1915', 0.42));
+  const centerBack = [
+    new THREE.Vector3(0, frame.waistY, -(info.radiusAt(frame.waistY).rz + 0.004)),
+    new THREE.Vector3(0, (frame.waistY + bottomY) / 2, -(info.radiusAt((frame.waistY + bottomY) / 2).rz + 0.004)),
+    new THREE.Vector3(0, bottomY + 0.03, -(info.radiusAt(bottomY + 0.03).rz + 0.004)),
+  ];
+  addCurvePart(ctx, info.anchor, centerBack, 0.0019, seam, 'trim');
+  if (design.embroidery > 0) {
+    const radius = info.radiusAt(bottomY + 0.03);
+    addEmbroideryBand(ctx, info.anchor, bottomY + 0.04, radius.rx, radius.rz, design.embroidery);
+  }
 }
 
 function buildDress(ctx: BuildContext): void {
   const { frame, design } = ctx;
+  const waistY = frame.waistY + 0.015;
+  const hemY = skirtHemY(ctx, frame.ankleY + 0.015, 0.6);
   const bodice = addTorso(ctx, {
-    bottomY: frame.waistY - 0.005,
-    extraEase: 0.004,
-    flareBelowHip: 0,
+    bottomY: waistY,
+    anchor: 'chest',
+    neckline: design.neckline,
+    collar: design.collar,
+    extraEase: design.fit === 'slim' ? 0 : 0.002,
   });
-  addSleeves(ctx);
+  addSleeves(ctx, { foldOverride: 0.02 });
   decorateTorso(ctx, bodice, {
-    pattern: true,
-    logo: true,
-    embroidery: false,
-    buttons: false,
-    zipper: false,
-    pockets: false,
-    belt: false,
-    skipPatternHem: true,
-    skipLogoHem: true,
+    pattern: true, logo: true, embroidery: true, buttons: design.buttons,
+    zipper: design.zipper, pockets: false, belt: false,
   });
-  const skirtBottom = clamp(hemBaseline(ctx, 0.29, 0.45), 0.035, frame.kneeY + 0.12);
-  const flare = design.fit === 'relaxed' ? 1.85 : design.fit === 'slim' ? 1.28 : 1.58;
+  const flare = design.garmentLength > 1.15 ? 0.5 : 0.38;
   addSkirt(ctx, {
-    topY: frame.waistY - 0.005,
-    bottomY: skirtBottom,
+    topY: waistY - 0.005,
+    bottomY: hemY,
     flare,
-    folds: design.fit === 'relaxed' ? 0.035 : 0.024,
-    foldCount: 18,
-    waistband: true,
+    layers: 2,
+    fold: design.fit === 'relaxed' ? 0.075 : 0.05,
+    foldCount: 20,
+    train: design.garmentLength > 1.05 ? 0.22 : 0.06,
+    ripple: 0.0018,
   });
+  addSash(ctx, bodice, design.belt ? hardwareMaterial('gold').color.getStyle() : hexMix(design.color, '#d8b46e', 0.55), 0.03, false);
+  if (design.embroidery > 0) {
+    const radius = torsoRadiusAt(frame, Math.max(hemY + 0.05, frame.hipJointY - 0.04), ctx.ease + 0.008);
+    addEmbroideryBand(ctx, 'pelvis', hemY + 0.08, radius.rx + flare * 0.95, radius.rz + flare * 0.85, design.embroidery);
+  }
+  // Draped overskirt drape at the side for movement
+  const drapePath = [
+    new THREE.Vector3(0.12, waistY, 0.03),
+    new THREE.Vector3(0.21, frame.kneeY + 0.15, 0.08),
+    new THREE.Vector3(0.26, hemY + 0.04, 0.12),
+  ];
+  addDrapedRibbon(ctx, 'pelvis', drapePath, 0.17, ctx.baseMat, { folds: 0.02, taper: 0.45, segments: 24, kind: 'drape', borderColor: hexMix(design.color, '#d8b46e', 0.45) });
 }
 
 function buildSkirtOnly(ctx: BuildContext): void {
-  const { frame, design } = ctx;
-  const bottomY = clamp(hemBaseline(ctx, 0.28, 0.45), 0.035, frame.pelvisY + 0.03);
-  const flare = design.fit === 'relaxed' ? 1.66 : design.fit === 'slim' ? 1.04 : 1.42;
+  const { frame } = ctx;
+  const hemY = skirtHemY(ctx, frame.kneeY + 0.02, 0.45);
   addSkirt(ctx, {
-    bottomY,
-    flare,
-    folds: design.fit === 'slim' ? 0.012 : 0.026,
-    foldCount: 16,
+    topY: frame.waistY + 0.02,
+    bottomY: hemY,
+    flare: 0.24,
+    layers: 1,
+    fold: 0.055,
+    foldCount: 18,
+    ripple: 0.0014,
   });
+  decorateLower(ctx, frame.waistY - 0.03);
 }
 
 function buildSaree(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const bottomY = clamp(0.045 - (design.garmentLength - 1) * 0.15, 0.03, 0.17);
+  const floorY = frame.ankleY + 0.014;
+  const blouseBottom = frame.waistY - 0.005;
   const blouse = addTorso(ctx, {
-    bottomY: frame.waistY - 0.01,
-    extraEase: 0.002,
-    flareBelowHip: 0,
+    bottomY: blouseBottom,
+    neckline: design.neckline,
+    collar: 'none',
+    extraEase: 0.004,
   });
-  addSleeves(ctx);
+  addSleeves(ctx, { sleeve: design.sleeve === 'sleeveless' ? 'cap' : design.sleeve });
   decorateTorso(ctx, blouse, {
-    pattern: true,
-    logo: true,
-    embroidery: true,
-    buttons: design.buttons,
-    zipper: false,
-    pockets: false,
-    belt: false,
-    skipPatternHem: true,
-    skipLogoHem: true,
+    pattern: true, logo: true, embroidery: true, buttons: false,
+    zipper: design.zipper, pockets: false, belt: false,
   });
-  const skirt = addSkirt(ctx, {
-    topY: frame.waistY - 0.018,
-    bottomY,
-    flare: design.fit === 'relaxed' ? 1.3 : 1.17,
-    folds: 0.078,
-    foldCount: 26,
-    waistband: true,
-    segments: 46,
+  const goldBorder = hexMix(design.patternColor, '#d6ae62', 0.55);
+  addSkirt(ctx, {
+    topY: frame.waistY + 0.025,
+    bottomY: floorY,
+    flare: 0.13,
+    layers: 1,
+    fold: 0.026,
+    foldCount: 14,
+    material: ctx.baseMat,
+    waistband: false,
   });
-  const hemR = skirt.radiusAt(bottomY + 0.03);
-  addThinBorderBand(ctx, 'pelvis', bottomY + 0.035, hemR.rx, hemR.rz, 0.04, 0.078, 26, hardwareMaterial('gold'));
-  addThinBorderBand(ctx, 'pelvis', bottomY + 0.082, skirt.radiusAt(bottomY + 0.082).rx, skirt.radiusAt(bottomY + 0.082).rz, 0.018, 0.078, 26, hardwareMaterial('gold'));
-  const frontPath: THREE.Vector3[] = [
-    new THREE.Vector3(frame.shoulderHalf * 0.55, frame.shoulderY + 0.02, frame.chestZ * 0.5),
-    new THREE.Vector3(0.115, frame.chestY + 0.02, blouse.frontZAt(frame.chestY, 0.115) + 0.05),
-    new THREE.Vector3(0.03, frame.waistY + 0.02, blouse.frontZAt(frame.waistY, 0.03) + 0.06),
-    new THREE.Vector3(-0.105, frame.pelvisY, skirt.frontZAt(frame.pelvisY, -0.105) + 0.055),
-    new THREE.Vector3(-0.185, frame.hipJointY - 0.065, skirt.frontZAt(frame.hipJointY - 0.065, -0.185) + 0.055),
+  // Pleated front drape from waist to floor
+  const pleatPath = [
+    new THREE.Vector3(0.015, frame.waistY + 0.04, frontSurfaceZ(torsoRadiusAt(frame, frame.waistY, ctx.ease + 0.03).rx, torsoRadiusAt(frame, frame.waistY, ctx.ease + 0.03).rz, 0.015) + 0.035),
+    new THREE.Vector3(0.02, frame.kneeY + 0.1, 0.23),
+    new THREE.Vector3(0.03, floorY + 0.02, 0.31),
   ];
-  addDrapedRibbon(ctx, 'chest', frontPath, 0.165, new THREE.Vector3(0, 0, 1), {
-    material: ctx.patternMat,
-    border: true,
-    borderWidth: 0.017,
+  addDrapedRibbon(ctx, 'pelvis', pleatPath, 0.31, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.03, segments: 30, taper: 0.16,
   });
-  const pleatPath = frontPath.map((point, index) => new THREE.Vector3(point.x - 0.055, point.y, point.z + 0.026 + index * 0.002));
-  addDrapedRibbon(ctx, 'chest', pleatPath, 0.052, new THREE.Vector3(0, 0, 1), {
-    material: ctx.patternMat,
-    border: false,
-  });
-  const backPath: THREE.Vector3[] = [
-    new THREE.Vector3(frame.shoulderHalf * 0.55, frame.shoulderY + 0.02, -frame.chestZ * 0.55),
-    new THREE.Vector3(0.12, frame.chestY, -(blouse.frontZAt(frame.chestY, 0) + 0.035)),
-    new THREE.Vector3(0.03, frame.waistY + 0.02, -(blouse.frontZAt(frame.waistY, 0) + 0.045)),
-    new THREE.Vector3(-0.09, frame.pelvisY, -(skirt.frontZAt(frame.pelvisY, 0) + 0.035)),
-    new THREE.Vector3(-0.16, frame.hipJointY - 0.035, -(skirt.frontZAt(frame.hipJointY - 0.035, 0.16) + 0.035)),
+  // Pallu over the shoulder to the back
+  const shoulderY = frame.shoulderY + 0.045;
+  const palluPath = [
+    new THREE.Vector3(-frame.hipHalfX * 0.7, frame.waistY + 0.03, 0.095),
+    new THREE.Vector3(-0.06, frame.chestY + 0.02, 0.155),
+    new THREE.Vector3(0.08, shoulderY, 0.045),
+    new THREE.Vector3(0.21, frame.shoulderY - 0.06, -0.03),
+    new THREE.Vector3(0.17, frame.waistY - 0.16, -0.17),
+    new THREE.Vector3(0.15, frame.pelvisY - 0.45, -0.2),
   ];
-  addDrapedRibbon(ctx, 'chest', backPath, 0.25, new THREE.Vector3(0, 0, -1), {
-    material: ctx.patternMat,
-    border: true,
-    borderWidth: 0.018,
+  addDrapedRibbon(ctx, 'chest', palluPath, 0.32, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.026, segments: 46, taper: 0.1,
   });
+  const backFall = [
+    new THREE.Vector3(0.12, frame.shoulderY - 0.08, -0.08),
+    new THREE.Vector3(0.14, frame.chestY - 0.1, -0.14),
+    new THREE.Vector3(0.1, frame.waistY - 0.1, -0.19),
+  ];
+  addDrapedRibbon(ctx, 'chest', backFall, 0.22, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.02, segments: 26, taper: 0.25,
+  });
+  addEmbroideryBand(ctx, 'pelvis', floorY + 0.075, frame.hipHalfX + ctx.ease + 0.125, frame.hipZ + ctx.ease + 0.11, design.embroidery > 0 ? design.embroidery : 55);
+  addSash(ctx, blouse, goldBorder, 0.026, false);
 }
 
 function buildKurta(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const upperBottom = frame.pelvisY - 0.01;
-  const bottomY = clamp(
-    hemBaseline(ctx, frame.kneeY + 0.06, 0.55),
-    frame.ankleY + 0.025,
-    frame.hipJointY - 0.02,
-  );
-  const upper = addTorso(ctx, {
-    bottomY: upperBottom,
-    extraEase: 0.008,
-    flareBelowHip: 0,
+  const hemY = clamp(frame.kneeY + 0.06 + (design.garmentLength - 1) * 0.28, frame.kneeY - 0.05, frame.ankleY + 0.08);
+  const info = addTorso(ctx, {
+    bottomY: frame.waistY - 0.01,
+    neckline: 'collared',
+    collar: design.collar === 'none' ? 'mandarin' : design.collar,
+    extraEase: 0.004,
   });
-  addSleeves(ctx);
-  addFrontPlacket(ctx, upper, 0.03, -0.015, 0.03);
-  decorateWithToggles(ctx, upper, {
-    pattern: true,
-    logo: true,
-    embroidery: false,
-    buttons: design.buttons,
-    buttonCount: 4,
-    zipper: false,
-    pockets: false,
-    belt: design.belt,
-    skipPatternHem: true,
-    skipLogoHem: true,
+  addSleeves(ctx, { sleeve: design.sleeve === 'sleeveless' ? 'long' : design.sleeve });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: true,
+    zipper: design.zipper, pockets: design.pockets > 0, belt: false,
   });
-
-  const panelTop = frame.pelvisY + 0.02;
-  const panelEase = ctx.ease + 0.012;
-  const flareAmount = design.fit === 'relaxed' ? 0.2 : design.fit === 'slim' ? 0.04 : 0.1;
-  const panelRadius = (y: number): { rx: number; rz: number } => {
-    const anchorY = Math.min(y, frame.pelvisY);
-    const base = torsoRadiusAt(frame, anchorY, panelEase, 0);
-    const t = clamp((panelTop - y) / Math.max(0.01, panelTop - bottomY), 0, 1);
-    const flare = 1 + flareAmount * t;
-    return { rx: base.rx * flare, rz: base.rz * flare };
-  };
-  const levels = [bottomY, bottomY + (panelTop - bottomY) * 0.35, bottomY + (panelTop - bottomY) * 0.7, panelTop];
-  const lowerMat = design.pattern !== 'solid' && design.patternPlacement === 'all' ? ctx.patternMat : ctx.baseMat;
-  const gap = 0.065;
-  const rings: LoftRing[] = levels.map((y, index) => {
-    const r = panelRadius(y);
-    return { y, rx: r.rx, rz: r.rz, fold: index === 0 ? 0.012 : 0 };
-  });
-  for (const half of ['front', 'back'] as const) {
-    const start = half === 'front' ? -Math.PI / 2 + gap : Math.PI / 2 + gap;
-    const end = half === 'front' ? Math.PI / 2 - gap : Math.PI * 1.5 - gap;
-    addPart(ctx, 'pelvis', loftGeometry(rings, { segments: 26, startAngle: start, endAngle: end }), lowerMat, 'skirt');
-  }
-  if (design.pattern !== 'solid' && design.patternPlacement === 'hem') {
-    const hemTop = Math.min(panelTop - 0.03, bottomY + 0.15);
-    const hemRings: LoftRing[] = [bottomY + 0.006, (bottomY + hemTop) / 2, hemTop].map((y) => {
-      const r = panelRadius(y);
-      return { y, rx: r.rx + 0.007, rz: r.rz + 0.007 };
-    });
-    for (const half of ['front', 'back'] as const) {
-      const start = half === 'front' ? -Math.PI / 2 + gap + 0.03 : Math.PI / 2 + gap + 0.03;
-      const end = half === 'front' ? Math.PI / 2 - gap - 0.03 : Math.PI * 1.5 - gap - 0.03;
-      addPart(ctx, 'pelvis', loftGeometry(hemRings, { segments: 24, startAngle: start, endAngle: end }), ctx.patternMat, 'body');
-    }
-  }
-  const edgeMat = threadMaterial(design.patternAccent);
-  for (const theta of [-Math.PI / 2 + gap, Math.PI / 2 - gap, Math.PI / 2 + gap, Math.PI * 1.5 - gap]) {
-    const points: THREE.Vector3[] = [];
-    for (const y of [bottomY + 0.01, (bottomY + panelTop) / 2, panelTop - 0.02]) {
-      const r = panelRadius(y);
-      points.push(new THREE.Vector3(Math.sin(theta) * (r.rx + 0.004), y, Math.cos(theta) * (r.rz + 0.004)));
-    }
-    addCurvePart(ctx, 'pelvis', points, 0.0036, edgeMat, 'trim');
-  }
-  const bottomR = panelRadius(bottomY + 0.012);
-  addCurvePart(
-    ctx,
-    'pelvis',
-    [
-      ...Array.from({ length: 13 }, (_, i) => {
-        const theta = -Math.PI / 2 + gap + 0.02 + ((Math.PI - 2 * gap - 0.04) * i) / 12;
-        return new THREE.Vector3(Math.sin(theta) * (bottomR.rx + 0.007), bottomY + 0.012, Math.cos(theta) * (bottomR.rz + 0.007));
-      }),
-    ],
-    0.0028,
-    edgeMat,
-    'trim',
-  );
-  addCurvePart(
-    ctx,
-    'pelvis',
-    Array.from({ length: 13 }, (_, i) => {
-      const theta = Math.PI / 2 + gap + 0.02 + ((Math.PI - 2 * gap - 0.04) * i) / 12;
-      return new THREE.Vector3(Math.sin(theta) * (bottomR.rx + 0.007), bottomY + 0.012, Math.cos(theta) * (bottomR.rz + 0.007));
-    }),
-    0.0028,
-    edgeMat,
-    'trim',
-  );
-
+  addSplitTunicLower(ctx, frame.waistY + 0.015, hemY);
+  addBottoms(ctx, { kind: 'churidar', endY: frame.ankleY + 0.015, skipWaistband: true });
   if (design.pockets > 0) {
-    const pocketY = clamp(frame.pelvisY - 0.075, bottomY + 0.1, panelTop - 0.13);
-    for (const side of [-1, 1]) {
-      if (design.pockets === 1 && side > 0) continue;
-      const theta = side * 0.58;
-      const pocketRings: LoftRing[] = [];
-      for (const dy of [-0.045, 0.045]) {
-        const r = panelRadius(pocketY + dy);
-        pocketRings.push({ y: pocketY + dy, rx: r.rx + 0.012, rz: r.rz + 0.012 });
-      }
-      addPart(ctx, 'pelvis', loftGeometry(pocketRings, { segments: 8, startAngle: theta - 0.22, endAngle: theta + 0.22 }), ctx.baseMat, 'detail');
-    }
-  }
-  if (design.embroidery > 0) {
-    const r = panelRadius(bottomY + 0.04);
-    addEmbroideryBand(ctx, 'pelvis', bottomY + 0.04, r.rx, r.rz, design.embroidery, -1.15, 1.15);
-  }
-  if (design.logo && (design.logoPlacement === 'hem' || design.logoPlacement === 'all')) {
-    const y0 = bottomY + 0.02;
-    const y1 = Math.min(panelTop - 0.04, bottomY + 0.085);
-    const r0 = panelRadius(y0);
-    const r1 = panelRadius(y1);
-    addPart(
-      ctx,
-      'pelvis',
-      loftGeometry(
-        [{ y: y0, rx: r0.rx + 0.013, rz: r0.rz + 0.013 }, { y: y1, rx: r1.rx + 0.013, rz: r1.rz + 0.013 }],
-        { segments: 10, startAngle: -0.34, endAngle: 0.34 },
-      ),
-      logoMaterial(design.logo, design.logoColor),
-      'logo',
-    );
+    addSewnPocketOnTorso(ctx, info, 0.092, frame.waistY - 0.02, 0.085, 0.09, 'patch');
   }
 }
 
 function buildLehenga(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const bottomY = clamp(0.04 - (design.garmentLength - 1) * 0.14, 0.028, 0.14);
+  const floorY = frame.ankleY + 0.012;
+  const choliBottom = frame.chestY - 0.08;
   const choli = addTorso(ctx, {
-    bottomY: frame.chestY - 0.065,
+    bottomY: choliBottom,
+    neckline: design.neckline,
+    collar: 'none',
     extraEase: 0.002,
-    flareBelowHip: 0,
+    maxWidth: 0.26,
   });
-  addSleeves(ctx);
+  addSleeves(ctx, { sleeve: design.sleeve === 'sleeveless' ? 'cap' : design.sleeve });
   decorateTorso(ctx, choli, {
-    pattern: true,
-    logo: true,
-    embroidery: true,
-    buttons: design.buttons,
-    buttonCount: 2,
-    zipper: design.zipper,
-    pockets: false,
-    belt: false,
-    skipPatternHem: true,
-    skipLogoHem: true,
+    pattern: true, logo: true, embroidery: true, buttons: design.buttons,
+    zipper: design.zipper, pockets: false, belt: false,
   });
-  const skirt = addSkirt(ctx, {
-    topY: frame.waistY - 0.015,
-    bottomY,
-    flare: design.fit === 'relaxed' ? 2.55 : 2.32,
-    folds: 0.068,
+  const goldBorder = hexMix(design.patternColor, '#d6ae62', 0.55);
+  addSkirt(ctx, {
+    topY: frame.waistY + 0.02,
+    bottomY: floorY,
+    flare: 0.5,
+    layers: 2,
+    fold: 0.1,
     foldCount: 28,
-    waistband: true,
-    segments: 48,
+    train: 0.1,
+    ripple: 0.002,
   });
-  const hemR = skirt.radiusAt(bottomY + 0.03);
-  addThinBorderBand(ctx, 'pelvis', bottomY + 0.036, hemR.rx, hemR.rz, 0.048, 0.068, 28, hardwareMaterial('gold'));
-  addThinBorderBand(ctx, 'pelvis', bottomY + 0.095, skirt.radiusAt(bottomY + 0.095).rx, skirt.radiusAt(bottomY + 0.095).rz, 0.022, 0.068, 28, hardwareMaterial('gold'));
-  const overskirtBottom = clamp(bottomY + 0.24, bottomY + 0.12, frame.waistY - 0.03);
-  const profile: Array<{ r: number; y: number }> = [];
-  const profileLevels = [overskirtBottom, bottomY + (frame.waistY - bottomY) * 0.6, frame.waistY - 0.02];
-  for (const y of profileLevels.filter((v, i, arr) => arr.indexOf(v) === i).sort((a, b) => a - b)) {
-    const t = clamp((frame.pelvisY + 0.04 - y) / Math.max(0.02, frame.pelvisY + 0.04 - overskirtBottom), 0, 1);
-    profile.push({ r: skirt.radiusAt(y).rx * (1.02 + 0.065 * t), y });
+  addSash(ctx, choli, goldBorder, 0.03);
+  // Draped dupatta over both arms and back
+  const dupattaPath = [
+    new THREE.Vector3(-0.14, frame.waistY + 0.02, 0.03),
+    new THREE.Vector3(-0.24, frame.chestY + 0.02, 0.06),
+    new THREE.Vector3(-0.17, frame.shoulderY + 0.02, -0.03),
+    new THREE.Vector3(0, frame.shoulderY + 0.03, -0.15),
+    new THREE.Vector3(0.19, frame.shoulderY - 0.02, -0.1),
+    new THREE.Vector3(0.25, frame.waistY - 0.12, -0.02),
+    new THREE.Vector3(0.28, frame.pelvisY - 0.45, 0.02),
+  ];
+  addDrapedRibbon(ctx, 'pelvis', dupattaPath, 0.26, ctx.patternMat, {
+    kind: 'drape', borderColor: goldBorder, folds: 0.03, segments: 42, taper: 0.18, normal: new THREE.Vector3(0, 0, 1),
+  });
+  addEmbroideryBand(ctx, 'pelvis', floorY + 0.1, frame.hipHalfX + ctx.ease + 0.48, frame.hipZ + ctx.ease + 0.43, design.embroidery > 0 ? design.embroidery : 70);
+  // Mirror-work motifs scattered across the skirt surface
+  const beads: THREE.Vector3[] = [];
+  for (let i = 0; i < 26; i++) {
+    const theta = (i / 26) * Math.PI * 2;
+    const y = floorY + 0.24 + Math.sin(i * 1.7) * 0.16;
+    const t = clamp((frame.waistY - y) / (frame.waistY - floorY), 0, 1);
+    const radiusX = frame.hipHalfX + ctx.ease + 0.5 * Math.pow(t, 1.35);
+    const radiusZ = frame.hipZ + ctx.ease + 0.43 * Math.pow(t, 1.35);
+    beads.push(new THREE.Vector3(Math.sin(theta) * (radiusX + 0.004), y, Math.cos(theta) * (radiusZ + 0.004)));
   }
-  latheOverskirt(ctx, 'pelvis', profile, ctx.patternMat, frame.hipZ / frame.hipHalfX, 'skirt');
-  addThinBorderBand(ctx, 'pelvis', overskirtBottom + 0.012, skirt.radiusAt(overskirtBottom + 0.012).rx * 1.085, skirt.radiusAt(overskirtBottom + 0.012).rz * 1.085, 0.03, 0.068, 28, hardwareMaterial('gold'));
-  const frontPath: THREE.Vector3[] = [
-    new THREE.Vector3(frame.shoulderHalf * 0.5, frame.shoulderY + 0.015, frame.chestZ * 0.4),
-    new THREE.Vector3(0.12, frame.chestY, choli.frontZAt(frame.chestY, 0.12) + 0.045),
-    new THREE.Vector3(0.07, frame.waistY + 0.015, skirt.frontZAt(frame.waistY, 0.07) + 0.06),
-    new THREE.Vector3(-0.05, frame.pelvisY - 0.02, skirt.frontZAt(frame.pelvisY - 0.02, -0.05) + 0.065),
-    new THREE.Vector3(-0.15, frame.hipJointY - 0.05, skirt.frontZAt(frame.hipJointY - 0.05, -0.15) + 0.065),
-  ];
-  addDrapedRibbon(ctx, 'chest', frontPath, 0.15, new THREE.Vector3(0, 0, 1), {
-    material: ctx.patternMat,
-    border: true,
-    borderWidth: 0.014,
-  });
-  const backPath: THREE.Vector3[] = [
-    new THREE.Vector3(frame.shoulderHalf * 0.45, frame.shoulderY + 0.02, -frame.chestZ * 0.55),
-    new THREE.Vector3(0.1, frame.chestY, -(choli.frontZAt(frame.chestY, 0) + 0.035)),
-    new THREE.Vector3(0.04, frame.waistY + 0.01, -(skirt.frontZAt(frame.waistY, 0) + 0.04)),
-    new THREE.Vector3(-0.06, frame.pelvisY - 0.01, -(skirt.frontZAt(frame.pelvisY, 0) + 0.04)),
-    new THREE.Vector3(-0.13, frame.hipJointY - 0.03, -(skirt.frontZAt(frame.hipJointY, 0) + 0.04)),
-  ];
-  addDrapedRibbon(ctx, 'chest', backPath, 0.18, new THREE.Vector3(0, 0, -1), {
-    material: ctx.patternMat,
-    border: true,
-    borderWidth: 0.015,
-  });
+  if (beads.length) {
+    addInstancedBeads(ctx, 'pelvis', 'mirror-work', new THREE.CircleGeometry(0.008, 8), hardwareMaterial('gold'), beads, 'embroidery', 1);
+  }
 }
 
 function buildWedding(ctx: BuildContext): void {
-  const { frame, design } = ctx;
-  const bodice = addTorso(ctx, {
-    bottomY: frame.waistY - 0.005,
-    extraEase: 0.008,
-    flareBelowHip: 0,
-  });
-  addSleeves(ctx);
-  decorateTorso(ctx, bodice, {
-    pattern: true,
-    logo: true,
-    embroidery: true,
-    buttons: design.buttons,
-    buttonCount: 3,
-    zipper: design.zipper,
-    pockets: false,
-    belt: false,
-    skipPatternHem: true,
-    skipLogoHem: true,
-  });
-  const bottomY = clamp(0.03 - (design.garmentLength - 1) * 0.06, 0.022, 0.11);
-  const skirt = addSkirt(ctx, {
-    topY: frame.waistY - 0.005,
-    bottomY,
-    flare: design.fit === 'relaxed' ? 3.08 : 2.82,
-    folds: 0.055,
-    foldCount: 32,
-    waistband: true,
-    segments: 54,
-    backExtend: 0.48,
-  });
-  const hemR = skirt.radiusAt(bottomY + 0.035);
-  addThinBorderBand(ctx, 'pelvis', bottomY + 0.04, hemR.rx, hemR.rz, 0.055, 0.055, 32, hardwareMaterial('gold'));
-  addThinBorderBand(ctx, 'pelvis', bottomY + 0.11, skirt.radiusAt(bottomY + 0.11).rx, skirt.radiusAt(bottomY + 0.11).rz, 0.026, 0.055, 32, hardwareMaterial('gold'));
-  const overskirtBottom = clamp(bottomY + 0.23, bottomY + 0.08, frame.kneeY);
-  const profile: Array<{ r: number; y: number }> = [];
-  for (const y of [overskirtBottom, bottomY + (frame.waistY - bottomY) * 0.55, frame.waistY - 0.03]) {
-    const t = clamp((frame.pelvisY + 0.04 - y) / Math.max(0.02, frame.pelvisY + 0.04 - overskirtBottom), 0, 1);
-    profile.push({ r: skirt.radiusAt(y).rx * (1.015 + 0.05 * t), y });
+  const { frame, design, appearance } = ctx;
+  const goldBorder = hexMix(design.patternColor, '#d6ae62', 0.65);
+  if (appearance.gender === 'male') {
+    const hemY = clamp(frame.kneeY + 0.06, frame.kneeY, frame.hipJointY);
+    const info = addTorso(ctx, {
+      bottomY: hemY,
+      extraEase: 0.022,
+      flareBelowHip: 0.12,
+      neckline: 'collared',
+      collar: design.collar === 'none' ? 'mandarin' : design.collar,
+    });
+    addSleeves(ctx, { foldOverride: 0.02 });
+    decorateTorso(ctx, info, {
+      pattern: true, logo: true, embroidery: true, buttons: true,
+      zipper: design.zipper, pockets: false, belt: false,
+    });
+    addTailoredFrontDetails(ctx, info, 4);
+    addBottoms(ctx, { kind: 'churidar', endY: frame.ankleY + 0.016, skipWaistband: true });
+    addSash(ctx, info, goldBorder, 0.05);
+    addEmbroideryBand(ctx, 'pelvis', hemY + 0.04, frame.hipHalfX + ctx.ease + 0.1, frame.hipZ + ctx.ease + 0.09, 85);
+    return;
   }
-  latheOverskirt(ctx, 'pelvis', profile, ctx.patternMat, frame.hipZ / frame.hipHalfX, 'skirt');
-  addThinBorderBand(ctx, 'pelvis', overskirtBottom + 0.016, skirt.radiusAt(overskirtBottom + 0.016).rx * 1.075, skirt.radiusAt(overskirtBottom + 0.016).rz * 1.075, 0.03, 0.055, 32, hardwareMaterial('gold'));
-  const veilPath: THREE.Vector3[] = [
-    new THREE.Vector3(0, frame.headY + 0.08, -frame.headRadiusZ - 0.02),
-    new THREE.Vector3(0, frame.shoulderY - 0.015, -(frame.chestZ + 0.09)),
-    new THREE.Vector3(0, frame.chestY - 0.06, -(frame.chestZ + 0.15)),
-    new THREE.Vector3(0, frame.waistY + 0.06, -(frame.hipZ + 0.17)),
-  ];
-  addDrapedRibbon(ctx, 'chest', veilPath, 0.42, new THREE.Vector3(0, 0, -1), {
-    material: ctx.patternMat,
-    border: true,
-    borderWidth: 0.014,
-    label: 'drape',
+  const waistY = frame.waistY + 0.01;
+  const floorY = frame.ankleY + 0.01;
+  const bodice = addTorso(ctx, {
+    bottomY: waistY,
+    neckline: design.neckline === 'collared' ? 'off-shoulder' : design.neckline,
+    collar: 'none',
+    extraEase: 0.004,
   });
-  const waistR = bodice.radiusAt(frame.waistY - 0.01);
-  addBeltBand(ctx, 'chest', frame.waistY - 0.01, { rx: waistR.rx, rz: waistR.rz }, bodice);
+  addSleeves(ctx, { sleeve: design.sleeve === 'sleeveless' ? 'cap' : design.sleeve, foldOverride: 0.025 });
+  decorateTorso(ctx, bodice, {
+    pattern: true, logo: true, embroidery: true, buttons: design.buttons,
+    zipper: design.zipper, pockets: false, belt: false,
+  });
+  addSkirt(ctx, {
+    topY: waistY - 0.005,
+    bottomY: floorY,
+    flare: 0.6,
+    layers: 2,
+    fold: 0.085,
+    foldCount: 30,
+    train: 0.34,
+    ripple: 0.0024,
+  });
+  // Tulle overskirt with soft volume
+  addSkirt(ctx, {
+    topY: waistY + 0.005,
+    bottomY: floorY + 0.08,
+    flare: 0.68,
+    layers: 1,
+    fold: 0.05,
+    foldCount: 24,
+    material: veilMaterial(hexMix(design.color, '#ffffff', 0.62)),
+    waistband: false,
+  });
+  addSash(ctx, bodice, goldBorder, 0.036);
+  addEmbroideryBand(ctx, 'pelvis', floorY + 0.12, frame.hipHalfX + ctx.ease + 0.58, frame.hipZ + ctx.ease + 0.5, 95);
+  // Cathedral veil attached to the head
+  const veilTop = frame.headY + 0.04;
+  const veilPath = [
+    new THREE.Vector3(0, veilTop, -0.115),
+    new THREE.Vector3(0.04, frame.shoulderY - 0.05, -0.24),
+    new THREE.Vector3(0.1, frame.waistY, -0.36),
+    new THREE.Vector3(0.17, frame.pelvisY - 0.62, -0.48),
+  ];
+  addDrapedRibbon(ctx, 'head', veilPath, 0.5, veilMaterial(hexMix(design.color, '#ffffff', 0.55)), {
+    kind: 'drape', borderColor: goldBorder, folds: 0.018, segments: 36, taper: 0.05, normal: new THREE.Vector3(0, 0, -1),
+  });
 }
 
 function buildSportswear(ctx: BuildContext): void {
   const { frame, design } = ctx;
-  const topBottom = Math.min(
-    frame.shoulderY - 0.2,
-    Math.max(frame.chestY - 0.05, frame.waistY + 0.05 - (design.garmentLength - 1) * 0.22),
-  );
-  const top = addTorso(ctx, {
+  const topBottom = clamp(frame.waistY + 0.075 - (design.garmentLength - 1) * 0.2, frame.waistY - 0.02, frame.chestY - 0.03);
+  const info = addTorso(ctx, {
     bottomY: topBottom,
-    extraEase: 0.006,
-    flareBelowHip: 0,
+    extraEase: 0.004,
+    neckline: design.neckline,
+    collar: design.collar === 'none' ? 'none' : design.collar,
   });
-  addSleeves(ctx);
-  const stripeMat = threadMaterial(design.patternColor);
-  addSideStripe(ctx, top, stripeMat, -1);
-  addSideStripe(ctx, top, stripeMat, 1);
-  const bandR = top.radiusAt(topBottom + 0.012);
-  addPart(
-    ctx,
-    top.anchor,
-    loftGeometry(
-      [
-        { y: topBottom - 0.006, rx: bandR.rx + 0.008, rz: bandR.rz + 0.008 },
-        { y: topBottom + 0.038, rx: bandR.rx + 0.011, rz: bandR.rz + 0.011 },
-      ],
-      { segments: 30 },
-    ),
-    ctx.baseMat,
-    'trim',
-  );
-  decorateTorso(ctx, top, {
-    pattern: true,
-    logo: true,
-    embroidery: true,
-    buttons: design.buttons,
-    zipper: design.zipper,
-    pockets: true,
-    belt: false,
-    skipLogoHem: true,
+  addSleeves(ctx, { sleeve: design.sleeve === 'long' ? 'long' : 'sleeveless', foldOverride: 0.014 });
+  decorateTorso(ctx, info, {
+    pattern: true, logo: true, embroidery: true, buttons: false,
+    zipper: design.zipper, pockets: false, belt: false,
   });
-  addBottoms(ctx, { kind: 'sportShorts', endY: pantsEndY(ctx, 'sportShorts') });
+  const endY = pantsEndY(ctx, 'sportShorts');
+  addBottoms(ctx, { kind: 'sportShorts', endY });
+  const sideStripeColor = hexMix(design.color, '#f2ede2', 0.55);
+  for (const side of ['L', 'R'] as const) {
+    const hip = frame.anchor[`hip${side}`];
+    const end = new THREE.Vector3(hip.x, endY, hip.z + 0.006);
+    const start = new THREE.Vector3(hip.x, hip.y + 0.02, hip.z);
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 5; i++) {
+      const t = i / 5;
+      const p = start.clone().lerp(end, t);
+      const r = THREE.MathUtils.lerp(frame.thighRadius + ctx.ease + 0.02, frame.thighRadius * 0.8, t);
+      pts.push(new THREE.Vector3(p.x + (side === 'L' ? -1 : 1) * r, p.y, p.z));
+    }
+    addCurvePart(ctx, `hip${side}`, pts, 0.0045, threadMaterial(sideStripeColor), 'trim');
+  }
+  addSash(ctx, info, sideStripeColor, 0.026, false);
 }
 
 const BUILDERS: Record<GarmentId, (ctx: BuildContext) => void> = {
@@ -827,11 +904,6 @@ export function buildGarment(
   };
 }
 
-/**
- * Attaches built garment parts to a character's rest-pose joints.
- * Each geometry was generated in character-root space; offsetting by the
- * joint's rest position turns that joint into the rotation pivot.
- */
 export function attachGarmentParts(
   built: BuiltGarment,
   joints: Partial<Record<AnchorId, THREE.Object3D>>,
@@ -865,12 +937,13 @@ export function buildStaticGarmentGroup(built: BuiltGarment): THREE.Group {
 export function garmentBounds(built: BuiltGarment): THREE.Box3 {
   const box = new THREE.Box3();
   for (const part of built.parts) {
-    const geometry = part.object instanceof THREE.Mesh
-      ? part.object.geometry
-      : part.object instanceof THREE.InstancedMesh ? part.object.geometry : null;
+    const object = part.object;
+    let geometry: THREE.BufferGeometry | null = null;
+    if (object instanceof THREE.Mesh) geometry = object.geometry;
+    else if (object instanceof THREE.InstancedMesh) geometry = object.geometry;
     if (!geometry) continue;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
-    if (geometry.boundingBox) box.union(geometry.boundingBox.clone().applyMatrix4(part.object.matrixWorld));
+    if (geometry.boundingBox) box.union(geometry.boundingBox.clone().applyMatrix4(object.matrixWorld));
   }
   return box;
 }

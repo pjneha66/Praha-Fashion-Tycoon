@@ -298,6 +298,7 @@ export function deformNeckline(
   topY: number,
   neckRx: number,
   neckRz: number,
+  radiusAt?: (y: number) => { rx: number; rz: number },
 ): void {
   const attribute = geometry.getAttribute('position');
   if (!attribute) return;
@@ -307,24 +308,46 @@ export function deformNeckline(
     if (y <= startBlend) continue;
     const x = attribute.getX(i);
     const z = attribute.getZ(i);
-    const theta = Math.atan2(x / Math.max(neckRx, 0.02), z / Math.max(neckRz, 0.02));
+    const atTopRing = Math.abs(y - topY) < 1e-4;
+    const ring = radiusAt && !atTopRing ? radiusAt(y) : null;
+    const baseRx = ring ? ring.rx : neckRx;
+    const baseRz = ring ? ring.rz : neckRz;
+    const theta = Math.atan2(x / Math.max(baseRx, 0.02), z / Math.max(baseRz, 0.02));
     const heightWeight = THREE.MathUtils.smoothstep(y, startBlend, topY);
     const front = Math.max(0, Math.cos(theta));
     const back = Math.max(0, -Math.cos(theta));
     let drop = 0;
     if (neckline === 'v-neck') {
-      drop = 0.155 * Math.pow(front, 2.7) * heightWeight + 0.025 * Math.pow(back, 1.8) * heightWeight;
+      drop = 0.088 * Math.pow(front, 2.7) * heightWeight + 0.025 * Math.pow(back, 1.8) * heightWeight;
     } else if (neckline === 'scoop') {
-      drop = 0.105 * Math.pow(front, 1.15) * heightWeight + 0.03 * Math.pow(back, 1.2) * heightWeight;
+      drop = 0.058 * Math.pow(front, 1.15) * heightWeight + 0.03 * Math.pow(back, 1.2) * heightWeight;
     } else if (neckline === 'sweetheart') {
       const lobes = 0.5 + 0.5 * Math.cos(theta * 2.6);
-      drop = (0.075 + 0.025 * lobes) * Math.pow(front, 1.4) * heightWeight + 0.018 * back * heightWeight;
+      drop = (0.046 + 0.02 * lobes) * Math.pow(front, 1.4) * heightWeight + 0.018 * back * heightWeight;
     } else if (neckline === 'boat') {
-      drop = 0.022 * (front + back) * heightWeight;
+      drop = 0.016 * (front + back) * heightWeight;
     } else if (neckline === 'crew' || neckline === 'collared') {
-      drop = 0.018 * Math.pow(front, 2) * heightWeight;
+      drop = 0.012 * Math.pow(front, 2) * heightWeight;
     }
-    if (drop > 0) attribute.setY(i, y - drop);
+    if (drop > 0) {
+      const nextY = y - drop;
+      const target = radiusAt ? radiusAt(nextY) : null;
+      if (target) {
+        // Reposition the lowered vertex onto the garment surface so the neckline
+        // opens cleanly instead of collapsing inside the body. The top ring starts
+        // at the neck radius, so blend it outward continuously.
+        if (atTopRing) {
+          const blend = THREE.MathUtils.smoothstep(drop, 0, 0.03);
+          const rxNew = THREE.MathUtils.lerp(neckRx, target.rx, blend);
+          const rzNew = THREE.MathUtils.lerp(neckRz, target.rz, blend);
+          attribute.setXYZ(i, Math.sin(theta) * rxNew, nextY, Math.cos(theta) * rzNew);
+        } else {
+          attribute.setXYZ(i, Math.sin(theta) * target.rx, nextY, Math.cos(theta) * target.rz);
+        }
+      } else {
+        attribute.setY(i, nextY);
+      }
+    }
   }
   attribute.needsUpdate = true;
   geometry.computeVertexNormals();
@@ -349,4 +372,73 @@ export function countGeometry(geometry: THREE.BufferGeometry): { vertices: numbe
     vertices: position ? position.count : 0,
     triangles: index ? Math.floor(index.count / 3) : position ? Math.floor(position.count / 3) : 0,
   };
+}
+
+/**
+ * Builds a smooth parametric panel from a grid of points (rows x columns).
+ * Used for collars, lapels, draped panels, pocket flaps and sculpted garment pieces.
+ */
+export function gridGeometry(rows: THREE.Vector3[][], options: { flip?: boolean; uvScale?: [number, number] } = {}): THREE.BufferGeometry {
+  if (rows.length < 2 || !rows[0] || rows[0].length < 2) return new THREE.BufferGeometry();
+  const columns = rows[0].length;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const flip = options.flip ?? false;
+  const uScale = options.uvScale?.[0] ?? 1;
+  const vScale = options.uvScale?.[1] ?? 1;
+  for (let row = 0; row < rows.length; row++) {
+    const current = rows[row]!;
+    for (let column = 0; column < columns; column++) {
+      const point = current[Math.min(column, current.length - 1)]!;
+      positions.push(point.x, point.y, point.z);
+      uvs.push((column / (columns - 1)) * uScale, (row / (rows.length - 1)) * vScale);
+    }
+  }
+  for (let row = 0; row < rows.length - 1; row++) {
+    for (let column = 0; column < columns - 1; column++) {
+      const a = row * columns + column;
+      const b = a + 1;
+      const c = a + columns;
+      const d = c + 1;
+      if (flip) indices.push(a, c, b, b, c, d);
+      else indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** Adds gentle cloth-wave displacement along radial directions to a shell geometry. */
+export function rippleShell(
+  geometry: THREE.BufferGeometry,
+  amplitude: number,
+  options: { frequencyY?: number; frequencyTheta?: number; phase?: number; mask?: (point: THREE.Vector3) => number } = {},
+): void {
+  const position = geometry.getAttribute('position');
+  if (!position || amplitude === 0) return;
+  const frequencyY = options.frequencyY ?? 24;
+  const frequencyTheta = options.frequencyTheta ?? 7;
+  const phase = options.phase ?? 0;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const radius = Math.hypot(x, z);
+    if (radius < 1e-5) continue;
+    const theta = Math.atan2(x, z);
+    const mask = options.mask ? options.mask(new THREE.Vector3(x, y, z)) : 1;
+    const wave = Math.sin(y * frequencyY + theta * frequencyTheta + phase) * 0.65
+      + Math.sin(y * frequencyY * 1.7 - theta * (frequencyTheta + 2) + phase * 0.7) * 0.35;
+    const delta = amplitude * wave * mask;
+    position.setXYZ(i, x + (x / radius) * delta, y, z + (z / radius) * delta);
+  }
+  position.needsUpdate = true;
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
 }

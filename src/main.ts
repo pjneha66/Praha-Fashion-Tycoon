@@ -89,6 +89,7 @@ import type {
 
 type PanelTab = 'designer' | 'collections' | 'business' | 'runway' | 'reports';
 type BusinessAction = 'hire' | 'campaign' | 'runway' | 'expand';
+type DesignerSheet = 'garments' | 'fabric' | 'color' | 'fit' | 'model' | 'pricing';
 
 const BUSINESS_ACTIONS: readonly BusinessAction[] = ['hire', 'campaign', 'runway', 'expand'];
 const TABS: ReadonlyArray<readonly [PanelTab, string]> = [
@@ -193,6 +194,7 @@ let redoStack: GarmentDesign[] = [];
 let editSnapshot: GarmentDesign | null = null;
 let actionQueue: Promise<void> = Promise.resolve();
 let designBusy = false;
+let designerSheet: DesignerSheet = 'garments';
 const sectionOpen: Record<string, boolean> = { garment: true, pattern: true, fit: true, model: false };
 
 let sceneApi: FashionScene | null = null;
@@ -579,7 +581,9 @@ function renderNav(): void {
 function renderStageToolbar(): void {
   let html = '';
   if (stageMode === 'atelier') {
-    const views: Array<[CameraView, string]> = [['front', 'Front'], ['side', 'Side'], ['rear', 'Rear'], ['orbit', '360°']];
+    const views: Array<[CameraView, string]> = [
+      ['front', 'Front'], ['side', 'Side'], ['rear', 'Rear'], ['orbit', '360°'], ['portrait', 'Portrait'], ['detail', 'Close-up'],
+    ];
     html += views.map(([view, label]) =>
       `<button type="button" data-stage-view="${view}" aria-pressed="${cameraView === view}">${label}</button>`,
     ).join('');
@@ -776,6 +780,8 @@ function refreshDesignerDynamic(): void {
   }
   const category = GARMENTS[draft.garment].category;
   const summary = summarizeDesign(draft, draftQuality, TYPES[category].cost, TYPES[category].price);
+  const quick = document.getElementById('designer-quick-metrics');
+  if (quick) quick.textContent = `${money(summary.recommendedPrice)} retail · ${money(summary.materialCost)} cost · ${summary.profitMargin}% margin`;
   const editing = editingProductId !== null && state.products.some((product) => product.id === editingProductId);
   const saveFee = editing ? Math.round(90 * draftQuality) : 180 * draftQuality;
   const saveCost = document.getElementById('save-cost');
@@ -794,7 +800,7 @@ function refreshDesignerDynamic(): void {
   refreshUndoButtons();
 }
 
-function renderDesignerPanel(): void {
+function renderDesignerPanelLegacy(): void {
   const garment = GARMENTS[draft.garment];
   const editing = editingProductId !== null && state.products.some((product) => product.id === editingProductId);
   panel.innerHTML = `
@@ -932,6 +938,143 @@ function renderDesignerPanel(): void {
       </div>
       ${editing ? `<p class="hint editing-note">Editing saved collection #${editingProductId}. Update it here, or launch a new stocked collection.</p>` : ''}
     </div>`;
+  refreshDesignerDynamic();
+}
+
+function renderDesignerPanel(): void {
+  const garment = GARMENTS[draft.garment];
+  const editing = editingProductId !== null && state.products.some((product) => product.id === editingProductId);
+  const sheets: ReadonlyArray<readonly [DesignerSheet, string]> = [
+    ['garments', 'Garments'], ['fabric', 'Fabric'], ['color', 'Color & print'],
+    ['fit', 'Fit'], ['model', 'Model'], ['pricing', 'Pricing'],
+  ];
+  let body = '';
+  if (designerSheet === 'garments') {
+    body = `
+      <div class="sheet-grid garment-grid">
+        ${GARMENT_IDS.map((id) => {
+          const item = GARMENTS[id];
+          return `<button type="button" class="garment-chip${draft.garment === id ? ' selected' : ''}" data-garment="${id}" aria-pressed="${draft.garment === id}"><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.category)}</small></button>`;
+        }).join('')}
+      </div>
+      <p class="hint sheet-note">${escapeHtml(garment.description)} <em>${escapeHtml(garment.silhouette)}</em></p>`;
+  } else if (designerSheet === 'fabric') {
+    body = `
+      <div class="sheet-grid fabric-grid">
+        ${FABRIC_IDS.map((id) => {
+          const fabric = FABRICS[id];
+          return `<button type="button" class="fabric-chip${draft.fabric === id ? ' selected' : ''}" data-fabric="${id}" aria-pressed="${draft.fabric === id}"><span class="fabric-swatch fabric-${id}" style="${fabricSwatchStyle(id)}"></span><span><strong>${escapeHtml(fabric.label)}</strong><small>${fabric.costFactor.toFixed(2)}× cost · ${fabric.weight} gsm</small></span></button>`;
+        }).join('')}
+      </div>
+      <div id="fabric-detail">${selectedFabricDetail(draft.fabric)}</div>`;
+  } else if (designerSheet === 'color') {
+    body = `
+      <div class="color-row">
+        <div class="field-row color-field">
+          <label for="primary-color">Primary colour</label>
+          <input id="primary-color" name="color" type="color" value="${escapeHtml(draft.color)}">
+          <code id="color-text">${escapeHtml(draft.color)}</code>
+        </div>
+        <div class="swatch-row" role="group" aria-label="Curated colour palette">
+          ${CURATED_COLORS.map((color) => `<button type="button" class="color-swatch" data-color="${color}" style="background:${color}" aria-label="Use colour ${color}"></button>`).join('')}
+        </div>
+      </div>
+      <div class="field-label">Pattern library</div>
+      <div class="pattern-grid">
+        ${PATTERN_IDS.map((id) => `<button type="button" class="pattern-chip${draft.pattern === id ? ' selected' : ''}" data-pattern="${id}" aria-pressed="${draft.pattern === id}"><span class="pattern-preview" data-pattern-preview="${id}" style="${patternStyle(id, draft.color, draft.patternColor, draft.patternAccent)}"></span><strong>${escapeHtml(PATTERNS[id].label)}</strong></button>`).join('')}
+      </div>
+      <p class="hint" id="pattern-detail">${escapeHtml(PATTERNS[draft.pattern].label)}: ${escapeHtml(PATTERNS[draft.pattern].description)} Appeal ${PATTERNS[draft.pattern].appeal.toFixed(2)}× · Cost ${PATTERNS[draft.pattern].costFactor.toFixed(2)}×</p>
+      <div class="two-col">
+        <label class="field">Pattern colour<input name="patternColor" type="color" value="${escapeHtml(draft.patternColor)}"></label>
+        <label class="field">Accent colour<input name="patternAccent" type="color" value="${escapeHtml(draft.patternAccent)}"></label>
+      </div>
+      ${rangeField('patternScale', 'Pattern scale', 0.25, 3, 0.05, draft.patternScale)}
+      ${rangeField('patternRotation', 'Pattern rotation', 0, 360, 1, draft.patternRotation)}
+      ${rangeField('patternSpacing', 'Pattern spacing', 0.5, 3, 0.05, draft.patternSpacing)}
+      ${selectField('patternPlacement', 'Pattern placement', optionsFromIds(PLACEMENT_IDS, PLACEMENTS, draft.patternPlacement), draft.patternPlacement)}
+      <div class="field-label">Custom brand logo</div>
+      <div class="two-col">
+        <label class="field">Logo text<input name="logo" maxlength="12" placeholder="PRAHA" value="${escapeHtml(draft.logo)}"></label>
+        ${selectField('logoPlacement', 'Logo placement', optionsFromIds(PLACEMENT_IDS, PLACEMENTS, draft.logoPlacement), draft.logoPlacement)}
+        <label class="field">Logo colour<input name="logoColor" type="color" value="${escapeHtml(draft.logoColor)}"></label>
+      </div>`;
+  } else if (designerSheet === 'fit') {
+    body = `
+      <div class="two-col compact-selects">
+        ${selectField('neckline', 'Neckline', optionsFromIds(NECKLINE_IDS, NECKLINES, draft.neckline), draft.neckline)}
+        ${selectField('sleeve', 'Sleeve', optionsFromIds(SLEEVE_IDS, SLEEVES, draft.sleeve), draft.sleeve)}
+        ${selectField('collar', 'Collar', optionsFromIds(COLLAR_IDS, COLLARS, draft.collar), draft.collar)}
+        ${selectField('fit', 'Fit', optionsFromIds(FIT_IDS, FITS, draft.fit), draft.fit)}
+      </div>
+      ${rangeField('garmentLength', 'Garment length', 0.55, 1.3, 0.01, draft.garmentLength)}
+      ${rangeField('thickness', 'Fabric thickness', 0.5, 2, 0.05, draft.thickness)}
+      ${rangeField('embroidery', 'Embroidery', 0, 100, 5, draft.embroidery)}
+      ${rangeField('pockets', 'Pockets', 0, 3, 1, draft.pockets)}
+      <div class="toggle-row">
+        <label class="toggle"><input type="checkbox" name="buttons" ${draft.buttons ? 'checked' : ''}><span>Buttons</span></label>
+        <label class="toggle"><input type="checkbox" name="zipper" ${draft.zipper ? 'checked' : ''}><span>Zipper</span></label>
+        <label class="toggle"><input type="checkbox" name="belt" ${draft.belt ? 'checked' : ''}><span>Belt</span></label>
+      </div>`;
+  } else if (designerSheet === 'model') {
+    body = `
+      <div class="segmented" role="group" aria-label="Model type">
+        <button type="button" data-gender="female" aria-pressed="${appearance.gender === 'female'}" class="${appearance.gender === 'female' ? 'selected' : ''}">Female</button>
+        <button type="button" data-gender="male" aria-pressed="${appearance.gender === 'male'}" class="${appearance.gender === 'male' ? 'selected' : ''}">Male</button>
+      </div>
+      ${rangeField('height', 'Height', 1.5, 2.02, 0.01, appearance.height)}
+      ${rangeField('shoulders', 'Shoulders', 0.76, 1.28, 0.01, appearance.shoulders)}
+      ${rangeField('bust', 'Chest / bust', 0.76, 1.34, 0.01, appearance.bust)}
+      ${rangeField('waist', 'Waist', 0.74, 1.36, 0.01, appearance.waist)}
+      ${rangeField('hips', 'Hips', 0.76, 1.36, 0.01, appearance.hips)}
+      ${rangeField('legs', 'Leg proportion', 0.84, 1.16, 0.01, appearance.legs)}
+      <div class="swatch-row" role="group" aria-label="Skin tones">
+        ${SKIN_TONES.map((tone, index) => `<button type="button" class="tone-swatch${appearance.skinTone === index ? ' selected' : ''}" data-skin="${index}" style="background:${tone}" aria-label="${SKIN_NAMES[index] ?? `Tone ${index + 1}`}" aria-pressed="${appearance.skinTone === index}" title="${SKIN_NAMES[index] ?? `Tone ${index + 1}`}"></button>`).join('')}
+      </div>
+      <div class="two-col compact-selects">
+        ${selectField('hairStyle', 'Hairstyle', optionsFromIds(HAIR_STYLES, HAIR_STYLE_LABELS, appearance.hairStyle), appearance.hairStyle)}
+        ${selectField('hairColor', 'Hair colour', HAIR_COLORS.map((color, index) => [color, HAIR_NAMES[index] ?? `Hair ${index + 1}`] as const), appearance.hairColor)}
+        ${selectField('eyeColor', 'Eye colour', EYE_COLORS.map((color, index) => [color, EYE_NAMES[index] ?? `Eye ${index + 1}`] as const), appearance.eyeColor)}
+        ${selectField('footwear', 'Footwear', optionsFromIds(FOOTWEAR_IDS, FOOTWEAR_LABELS, appearance.footwear), appearance.footwear)}
+        ${selectField('accessory', 'Accessory', optionsFromIds(ACCESSORY_IDS, ACCESSORY_LABELS, appearance.accessory), appearance.accessory)}
+        ${selectField('pose', 'Pose', optionsFromIds(ANIMATION_CLIPS, ANIMATION_LABELS, poseChoice), poseChoice)}
+        ${selectField('expression', 'Expression', EXPRESSION_IDS.map((id) => [id, EXPRESSIONS[id]] as const), expressionChoice)}
+        ${selectField('background', 'Backdrop', Object.entries(BACKGROUNDS) as Array<[string, string]>, backgroundPreset)}
+        ${selectField('lighting', 'Lighting', Object.entries(LIGHTINGS) as Array<[string, string]>, lightingPreset)}
+      </div>
+      <label class="toggle"><input type="checkbox" name="photoMode" ${photoMode ? 'checked' : ''}><span>Product photography mode</span></label>`;
+  } else {
+    body = `
+      <div id="designer-metrics" class="metrics-grid">${designerMetricsHtml()}</div>
+      <label class="field">Collection name<input name="collectionName" maxlength="32" value="${escapeHtml(collectionName)}" placeholder="e.g. Aurora Look"></label>
+      <div class="two-col">
+        <label class="field">Craft tier<select name="quality">${([1, 2, 3] as Quality[]).map((quality) => `<option value="${quality}"${draftQuality === quality ? ' selected' : ''}>${QUALITY_LABELS[quality]} · ${quality}×</option>`).join('')}</select></label>
+        <label class="field">Launch quantity<input name="launchQuantity" type="number" min="1" max="${Math.min(200, maxProductionBatch(draft, state.staff))}" step="1" value="${launchQuantity}"></label>
+      </div>
+      <p id="batch-hint" class="hint"></p>
+      <p id="duplicate-hint" class="hint"></p>
+      <div class="designer-actions">
+        <button type="button" id="save-design-btn" class="primary" data-action="save">Save design</button>
+        <button type="button" data-action="duplicate">Duplicate design</button>
+        <button type="button" class="gold" data-action="launch">Launch collection · <span id="launch-cost"></span></button>
+      </div>
+      ${editing ? `<p class="hint editing-note">Editing saved collection #${editingProductId}. Update here or launch a new stocked collection.</p>` : ''}`;
+  }
+  panel.innerHTML = `
+    <div class="sheet-head">
+      <div class="sheet-title">
+        <span class="eyebrow">Praha Atelier</span>
+        <strong>${escapeHtml(garment.label)} · ${escapeHtml(FABRICS[draft.fabric].label)}</strong>
+        <span id="designer-quick-metrics" class="sheet-quick"></span>
+      </div>
+      <div class="undo-group" role="group" aria-label="Design history">
+        <button type="button" id="undo-btn" data-action="undo">Undo</button>
+        <button type="button" id="redo-btn" data-action="redo">Redo</button>
+      </div>
+    </div>
+    <div class="sheet-tabs" role="tablist" aria-label="Designer sheets">
+      ${sheets.map(([id, label]) => `<button type="button" role="tab" aria-selected="${designerSheet === id}" class="sheet-tab${designerSheet === id ? ' active' : ''}" data-sheet="${id}">${label}</button>`).join('')}
+    </div>
+    <div class="sheet-body">${body}</div>`;
   refreshDesignerDynamic();
 }
 
@@ -1549,6 +1692,15 @@ panel.addEventListener('click', (event) => {
   }
 
   if (activeTab === 'designer') {
+    if (trigger.dataset.sheet) {
+      const sheet = trigger.dataset.sheet as DesignerSheet;
+      if (['garments', 'fabric', 'color', 'fit', 'model', 'pricing'].includes(sheet)) {
+        designerSheet = sheet;
+        renderDesignerPanel();
+        panel.scrollTop = 0;
+      }
+      return;
+    }
     const action = trigger.dataset.action;
     if (action === 'undo') {
       if (!undoStack.length) return;
@@ -1730,7 +1882,7 @@ stageToolbar.addEventListener('click', (event) => {
   if (!trigger) return;
   if (trigger.dataset.stageView) {
     const view = trigger.dataset.stageView;
-    if (view === 'front' || view === 'side' || view === 'rear' || view === 'orbit') {
+    if (view === 'front' || view === 'side' || view === 'rear' || view === 'orbit' || view === 'portrait' || view === 'detail') {
       cameraView = view;
       sceneApi?.setCameraView(view);
       renderStageToolbar();

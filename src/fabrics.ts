@@ -320,28 +320,143 @@ function textureKey(name: string, parts: Array<string | number>): string {
   return name + ':' + parts.join(':');
 }
 
+function drawWeaveOverlay(ctx: Ctx, size: number, fabric: FabricId): void {
+  const random = seeded(fabric.length * 131 + 17);
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  if (fabric === 'denim') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.075)';
+    ctx.lineWidth = Math.max(1, size * 0.0022);
+    for (let i = -size; i < size * 2; i += Math.max(4, size * 0.012)) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + size * 0.45, size);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.055)';
+    for (let i = 0; i < size; i += Math.max(5, size * 0.017)) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i + 1.5);
+      ctx.stroke();
+    }
+  } else if (fabric === 'linen') {
+    for (let i = 0; i < 180; i++) {
+      const x = random() * size;
+      const y = random() * size;
+      const len = size * (0.02 + random() * 0.11);
+      const horizontal = random() > 0.4;
+      ctx.strokeStyle = random() > 0.5 ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.085)';
+      ctx.lineWidth = Math.max(0.8, size * 0.0012);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (horizontal ? len : 0), y + (horizontal ? 0 : len));
+      ctx.stroke();
+    }
+  } else if (fabric === 'wool' || fabric === 'knit') {
+    for (let i = 0; i < 420; i++) {
+      const x = random() * size;
+      const y = random() * size;
+      ctx.fillStyle = random() > 0.45 ? 'rgba(255,255,255,0.075)' : 'rgba(0,0,0,0.07)';
+      ctx.beginPath();
+      if (fabric === 'knit') ctx.arc(x, y, Math.max(1, size * 0.0038), 0, Math.PI * 2);
+      else ctx.rect(x, y, maxSize(size), maxSize(size));
+      ctx.fill();
+    }
+  } else if (fabric === 'velvet') {
+    const gradient = ctx.createLinearGradient(0, 0, size, size);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.09)');
+    gradient.addColorStop(0.45, 'rgba(0,0,0,0.08)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0.05)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+  } else if (fabric === 'silk' || fabric === 'satin') {
+    const gradient = ctx.createLinearGradient(0, 0, size * 0.65, size);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.07)');
+    gradient.addColorStop(0.35, 'rgba(255,255,255,0)');
+    gradient.addColorStop(0.62, 'rgba(0,0,0,0.045)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0.05)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < size; i += 5) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+  } else if (fabric === 'leather') {
+    for (let i = 0; i < 600; i++) {
+      const x = random() * size;
+      const y = random() * size;
+      const r = size * (0.002 + random() * 0.006);
+      ctx.fillStyle = random() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 1.4, r, random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (fabric === 'cotton' || fabric === 'polyester') {
+    for (let i = 0; i < size; i += Math.max(4, size * 0.022)) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.018)';
+      ctx.fillRect(0, i, size, 1);
+    }
+  } else if (fabric === 'lace') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = Math.max(1, size * 0.003);
+    for (let y = 0; y < size; y += size / 16) {
+      for (let x = 0; x < size; x += size / 16) {
+        ctx.beginPath();
+        ctx.arc(x + size / 32, y + size / 32, size * 0.018, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  } else {
+    for (let i = 0; i < 260; i++) {
+      const x = random() * size;
+      const y = random() * size;
+      ctx.fillStyle = random() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.035)';
+      ctx.fillRect(x, y, size * 0.02, maxSize(size));
+    }
+  }
+  ctx.restore();
+}
+
+function maxSize(size: number): number {
+  return Math.max(1, size * 0.0018);
+}
+
 function createPatternTexture(design: GarmentDesign): THREE.CanvasTexture | null {
   if (!hasCanvas()) return null;
-  const key = textureKey('pattern', [
-    design.pattern, design.color, design.patternColor, design.patternAccent,
-    design.patternScale, design.patternRotation, design.patternSpacing,
+  const patternActive = design.pattern !== 'solid';
+  const key = textureKey('surface', [
+    design.fabric, design.color, design.pattern, design.patternColor, design.patternAccent,
+    design.patternScale, design.patternRotation, design.patternSpacing, patternActive ? 1 : 0,
   ]);
   const cached = textureCache.get(key);
   if (cached) return cached as THREE.CanvasTexture;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  const size = 512;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  drawPattern(ctx, 256, design);
+  if (patternActive) {
+    drawPattern(ctx, size, design);
+  } else {
+    ctx.fillStyle = design.color;
+    ctx.fillRect(0, 0, size, size);
+  }
+  drawWeaveOverlay(ctx, size, design.fabric);
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.center.set(0.5, 0.5);
   texture.rotation = (design.patternRotation * Math.PI) / 180;
-  const repeat = Math.max(1, Math.min(4, Math.round(1.5 * design.patternScale)));
+  const repeat = patternActive ? Math.max(1, Math.min(4, Math.round(1.5 * design.patternScale))) : Math.max(2, Math.min(5, Math.round(design.thickness * 2.4)));
   texture.repeat.set(repeat, repeat);
+  texture.anisotropy = 4;
   texture.needsUpdate = true;
   textureCache.set(key, texture);
   return texture;
@@ -387,14 +502,14 @@ function createNormalTexture(fabric: FabricId): THREE.CanvasTexture | null {
   const key = textureKey('normal', [fabric]);
   const cached = textureCache.get(key);
   if (cached) return cached as THREE.CanvasTexture;
-  const size = 128;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const image = ctx.createImageData(size, size);
-  const strength = fabric === 'leather' || fabric === 'denim' || fabric === 'knit' ? 3.2 : 1.8;
+  const strength = fabric === 'leather' || fabric === 'denim' || fabric === 'knit' ? 2.6 : 1.5;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const left = heightAt(fabric, (x - 1 + size) % size, y, size);
@@ -415,7 +530,7 @@ function createNormalTexture(fabric: FabricId): THREE.CanvasTexture | null {
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(3, 3);
+  texture.repeat.set(4, 4);
   texture.needsUpdate = true;
   textureCache.set(key, texture);
   return texture;
@@ -433,27 +548,25 @@ export function fabricMaterial(design: GarmentDesign, usePattern = true): THREE.
   if (cached) return cached;
 
   const normalMap = hasCanvas() ? createNormalTexture(design.fabric) : null;
-  const map = patternActive ? createPatternTexture(design) : null;
-  const sheenColor = new THREE.Color(lighten(design.color, fabric.id === 'velvet' ? 0.38 : 0.45));
+  const map = createPatternTexture(patternActive ? design : { ...design, pattern: 'solid' });
+  const sheenColor = new THREE.Color(lighten(design.color, fabric.id === 'velvet' ? 0.34 : 0.42));
+  const normalStrength = clampNumber(design.thickness * (fabric.id === 'lace' ? 0.8 : fabric.id === 'denim' || fabric.id === 'knit' ? 0.55 : 0.36), 0.2, 0.9);
   const material = new THREE.MeshPhysicalMaterial({
     color: map ? '#ffffff' : design.color,
     ...(map ? { map } : {}),
     ...(normalMap ? { normalMap } : {}),
-    normalScale: new THREE.Vector2(
-      clampNumber(design.thickness * (fabric.id === 'lace' ? 1.15 : 0.85), 0.25, 2),
-      clampNumber(design.thickness * (fabric.id === 'lace' ? 1.15 : 0.85), 0.25, 2),
-    ),
-    roughness: clamp(design.thickness > 1.4 ? fabric.roughness + 0.08 : fabric.roughness, 0.05, 1),
-    metalness: fabric.id === 'leather' ? 0.04 : fabric.id === 'satin' ? 0.02 : 0,
+    normalScale: new THREE.Vector2(normalStrength, normalStrength),
+    roughness: clamp(design.thickness > 1.4 ? fabric.roughness + 0.06 : fabric.roughness, 0.05, 1),
+    metalness: fabric.id === 'leather' ? 0.03 : fabric.id === 'satin' ? 0.02 : 0,
     sheen: fabric.sheen,
     sheenRoughness: clamp(1.05 - fabric.roughness, 0.12, 0.9),
     sheenColor,
-    clearcoat: fabric.id === 'leather' ? 0.36 : fabric.id === 'satin' || fabric.id === 'silk' ? 0.18 : 0.02,
-    clearcoatRoughness: clamp(fabric.roughness * 0.65, 0.08, 0.8),
-    envMapIntensity: 0.8 + fabric.perceivedQuality * 0.25,
+    clearcoat: fabric.id === 'leather' ? 0.3 : fabric.id === 'satin' ? 0.1 : fabric.id === 'silk' ? 0.12 : fabric.id === 'velvet' ? 0.01 : 0.02,
+    clearcoatRoughness: clamp(fabric.roughness * 0.7, 0.1, 0.85),
+    envMapIntensity: 0.72 + fabric.perceivedQuality * 0.22,
     side: THREE.DoubleSide,
     transparent: fabric.id === 'chiffon',
-    opacity: fabric.id === 'chiffon' ? 0.86 : 1,
+    opacity: fabric.id === 'chiffon' ? 0.88 : 1,
   });
   material.name = `fabric-${design.fabric}-${patternActive ? design.pattern : 'solid'}`;
   material.userData.fabric = fabric.id;

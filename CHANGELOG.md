@@ -2,6 +2,41 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-26
+
+### Added
+
+- Scanned morph-target face model (`src/faceModel.ts`, `public/models/facecap.glb`, `public/basis/`): GLTF + Meshopt + KTX2 loading (Face Cap head, 52 ARKit blendshapes), normalised to the character rig by eye distance; expressions and blinking are driven by `morphTargetInfluences`. Procedural head remains as fallback.
+- Foot-lock IK for `idle`/`walk`/`run`/`runway`, reworked stride, lift, stance and crossover parameters, and smooth clip crossfades.
+- New studio camera presets `portrait` and `close-up`, plus a 360° neutral cyclorama studio so side/rear views stay inside the studio.
+- Luxury runway redesign: dark hall, glossy runway, art-deco portal, LED brand screen, truss with moving-head beams, instanced detailed audience, photographer pit with tripods and pooled flashes, backstage dressing room with vanity mirrors/bulbs and garment rail, cinematic tracking camera, manual orbit mode.
+- Compact mobile designer bottom sheet (Garments / Fabric / Color & print / Fit / Model / Pricing) keeping the 3D stage visible on phones while preserving the desktop layout.
+- Bundled KTX2 transcoder under `public/basis/` for offline face texture decoding.
+- Release artifacts for v0.3.0 under `artifacts/v0.3.0/`.
+
+### Changed
+
+- Rebuilt character engine: continuous `SkinnedMesh` torso (pelvis/spine/chest), arms (shoulder/elbow/wrist with shoulder dome caps) and legs (hip/knee/ankle); retuned body proportions (1.8 m base); rebuilt hands, footwear, accessories, 8 hair styles (raised caps, curved hair volumes, buns, ponytails, curls, braids) with procedural strand maps.
+- Rebuilt garment engine around tailored builders: reprojected necklines, sleeveless bodice taper, collars (classic shirt, mandarin, lapel/shawl, hood, turtleneck, off-shoulder, halter), articulated sleeves with cuffs, trousers with waistbands/fly/belt loops/pockets, layered flared skirts, sewn pockets, plackets, buttons, zippers, belts, embroidery beads and logo decals; kept all 18 categories and existing exports.
+- Rebuilt fabric materials: 512 px procedural weave/pattern albedo maps for every fabric, stronger normal maps, reduced moiré, tuned roughness/sheen/clearcoat.
+- Rebuilt `src/scene.ts`: 360° studio cyclorama, key/fill/rim softbox-style lighting, contact shadows, refined runway and boutique, unified camera handling, studio props no longer occlude preset views.
+- Android version bumped to `0.3.0` (versionCode 3); service-worker cache bumped to v3.
+- Updated README, AGENTS.md, test report, performance report, release notes and screenshots for v0.3.0.
+
+### Fixed
+
+- Corrected neckline deformation so fabric opens along the neckline instead of collapsing into the body (previously produced strapless-looking bodices on dresses).
+- Fixed garment shoulder/sleeveless intersections by tapering bodice shells above the chest.
+- Fixed side/rear studio views being blocked by the backdrop plane and studio props.
+- Fixed mouth interior sphere poking through the procedural lips; reduced excessive skin/hair normal-map noise.
+- Fixed scanned-face quantization corruption by dequantizing uint16/uint8 attributes to Float32 before applying transforms.
+
+### Known limitations
+
+- Visual acceptance used automated screenshots on this Mac (front/side/rear/portrait, selected garments, runway, mobile layout); a full frame-by-frame QA of all 18 categories × 13 fabrics × 10 poses was not completed.
+- No Android device/emulator, no WebGPU runtime, and no live offline service-worker reload were available to test.
+- Release APK remains unsigned (pre-release); debug APK is debug-signed.
+
 ## [0.2.0] — 2026-12-25
 
 ### Added

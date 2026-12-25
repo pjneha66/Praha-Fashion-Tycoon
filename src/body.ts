@@ -153,45 +153,46 @@ export function appearanceSignature(appearance: CharacterAppearance): string {
 export function bodyFrame(appearanceInput: CharacterAppearance): BodyFrame {
   const appearance = normalizeAppearance(appearanceInput);
   const legs = appearance.legs;
-  const ankleY = 0.075;
-  const kneeY = 0.43 + (legs - 1) * 0.065;
-  const hipJointY = 0.86 + (legs - 1) * 0.15;
-  const pelvisY = hipJointY + 0.07;
-  const waistY = pelvisY + 0.17;
-  const chestY = waistY + 0.22;
+  const ankleY = 0.07;
+  const kneeY = 0.49 + (legs - 1) * 0.07;
+  const hipJointY = 0.94 + (legs - 1) * 0.16;
+  const pelvisY = hipJointY + 0.06;
+  const waistY = pelvisY + 0.16;
+  const chestY = waistY + 0.21;
   const shoulderY = chestY + 0.09;
-  const neckY = shoulderY + 0.07;
-  const headY = neckY + 0.145;
-  const topY = headY + 0.155;
+  const neckY = shoulderY + 0.09;
+  const headY = neckY + 0.13;
+  const headRadiusY = 0.112;
+  const topY = headY + headRadiusY;
 
-  const shoulderHalf = 0.205 * appearance.shoulders;
-  const chestHalfX = 0.172 * (appearance.shoulders * 0.45 + appearance.bust * 0.55);
-  const chestZ = 0.102 * (0.3 + appearance.bust * 0.7);
-  const waistHalfX = 0.135 * appearance.waist;
-  const waistZ = 0.088 * appearance.waist;
-  const hipHalfX = 0.178 * appearance.hips;
-  const hipZ = 0.118 * appearance.hips;
-  const hipJointX = hipHalfX * 0.52;
+  const shoulderHalf = 0.198 * appearance.shoulders;
+  const chestHalfX = 0.162 * (appearance.shoulders * 0.45 + appearance.bust * 0.55);
+  const chestZ = 0.106 * (0.35 + appearance.bust * 0.65);
+  const waistHalfX = 0.125 * appearance.waist;
+  const waistZ = 0.086 * appearance.waist;
+  const hipHalfX = 0.168 * appearance.hips;
+  const hipZ = 0.114 * appearance.hips;
+  const hipJointX = hipHalfX * 0.5;
 
-  const shoulderX = shoulderHalf * 0.93;
-  const shoulderJointY = shoulderY - 0.025;
-  const upperArmLength = 0.285;
-  const lowerArmLength = 0.255;
-  const upperArmOut = 0.058 + (appearance.shoulders - 0.94) * 0.03;
-  const elbowOut = 0.042;
+  const shoulderX = shoulderHalf * 0.92;
+  const shoulderJointY = shoulderY - 0.028;
+  const upperArmLength = 0.3;
+  const lowerArmLength = 0.262;
+  const upperArmOut = 0.042 + (appearance.shoulders - 0.94) * 0.028;
+  const elbowOut = 0.024;
   const shoulderL: Vec3 = { x: -shoulderX, y: shoulderJointY, z: 0 };
-  const elbowL: Vec3 = { x: shoulderL.x - upperArmOut, y: shoulderL.y - upperArmLength, z: 0.01 };
-  const wristL: Vec3 = { x: elbowL.x - elbowOut, y: elbowL.y - lowerArmLength, z: 0.025 };
+  const elbowL: Vec3 = { x: shoulderL.x - upperArmOut, y: shoulderL.y - upperArmLength, z: 0.006 };
+  const wristL: Vec3 = { x: elbowL.x - elbowOut, y: elbowL.y - lowerArmLength, z: 0.022 };
   const shoulderR: Vec3 = { x: shoulderX, y: shoulderJointY, z: 0 };
-  const elbowR: Vec3 = { x: shoulderR.x + upperArmOut, y: shoulderR.y - upperArmLength, z: 0.01 };
-  const wristR: Vec3 = { x: elbowR.x + elbowOut, y: elbowR.y - lowerArmLength, z: 0.025 };
+  const elbowR: Vec3 = { x: shoulderR.x + upperArmOut, y: shoulderR.y - upperArmLength, z: 0.006 };
+  const wristR: Vec3 = { x: elbowR.x + elbowOut, y: elbowR.y - lowerArmLength, z: 0.022 };
 
   const hipL: Vec3 = { x: -hipJointX, y: hipJointY, z: 0 };
-  const kneeL: Vec3 = { x: -hipJointX * 0.94, y: kneeY, z: 0.012 };
-  const ankleL: Vec3 = { x: -hipJointX * 0.94, y: ankleY, z: 0 };
+  const kneeL: Vec3 = { x: -hipJointX * 0.94, y: kneeY, z: 0.01 };
+  const ankleL: Vec3 = { x: -hipJointX * 0.92, y: ankleY, z: 0 };
   const hipR: Vec3 = { x: hipJointX, y: hipJointY, z: 0 };
-  const kneeR: Vec3 = { x: hipJointX * 0.94, y: kneeY, z: 0.012 };
-  const ankleR: Vec3 = { x: hipJointX * 0.94, y: ankleY, z: 0 };
+  const kneeR: Vec3 = { x: hipJointX * 0.94, y: kneeY, z: 0.01 };
+  const ankleR: Vec3 = { x: hipJointX * 0.92, y: ankleY, z: 0 };
 
   const anchor: Record<AnchorId, Vec3> = {
     root: { x: 0, y: 0, z: 0 },
@@ -205,7 +206,7 @@ export function bodyFrame(appearanceInput: CharacterAppearance): BodyFrame {
   };
 
   return {
-    rootScale: appearance.height / 1.75,
+    rootScale: appearance.height / 1.8,
     anchor,
     hipHalfX, hipZ, hipJointX, hipJointY,
     waistHalfX, waistZ,
@@ -213,12 +214,12 @@ export function bodyFrame(appearanceInput: CharacterAppearance): BodyFrame {
     shoulderHalf,
     upperArmLength, lowerArmLength,
     upperArmRadius: 0.044 + (appearance.shoulders - 0.94) * 0.014,
-    lowerArmRadius: 0.036 + (appearance.shoulders - 0.94) * 0.008,
-    thighRadius: 0.079 + (appearance.hips - 0.94) * 0.03,
-    calfRadius: 0.055 + (appearance.hips - 0.94) * 0.012,
-    headRadiusX: 0.108,
-    headRadiusY: 0.138,
-    headRadiusZ: 0.116,
+    lowerArmRadius: 0.034 + (appearance.shoulders - 0.94) * 0.008,
+    thighRadius: 0.079 + (appearance.hips - 0.94) * 0.032,
+    calfRadius: 0.052 + (appearance.hips - 0.94) * 0.012,
+    headRadiusX: 0.088,
+    headRadiusY,
+    headRadiusZ: 0.098,
     pelvisY, waistY, chestY, shoulderY, neckY, headY, topY,
     kneeY, ankleY,
     footZ: 0.095,
