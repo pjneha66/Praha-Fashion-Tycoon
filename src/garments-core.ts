@@ -97,7 +97,7 @@ export function hardwareMaterial(kind: string): THREE.MeshStandardMaterial | THR
     silver: { color: '#b7c0c7', metalness: 0.9, roughness: 0.22 },
     dark: { color: '#2f2b28', metalness: 0.2, roughness: 0.42 },
     button: { color: '#4a3c31', metalness: 0.08, roughness: 0.34 },
-    horn: { color: '#2f2924', metalness: 0.04, roughness: 0.28, coat: 0.22 },
+    horn: { color: '#443a31', metalness: 0.04, roughness: 0.3, coat: 0.22 },
     pearl: { color: '#ece4d6', metalness: 0.14, roughness: 0.24 },
     belt: { color: '#3d2d24', metalness: 0.04, roughness: 0.56 },
     shirt: { color: '#f1ece2', metalness: 0, roughness: 0.82 },
@@ -788,11 +788,15 @@ export function addSleeves(ctx: BuildContext, options: SleeveOptions = {}): void
     const rElbow = frame.upperArmRadius * 0.78 + ease + 0.014;
     const rWrist = frame.lowerArmRadius * 0.68 + ease + 0.01;
 
-    // Shoulder cap stays anchored to the chest so it always bridges the torso and sleeve
-    // even when the arm rotates, preventing skin poking through at the shoulder seam.
-    const capGeo = new THREE.SphereGeometry(rShoulder * 1.02, 22, 14);
-    capGeo.scale(0.94, 0.78, 0.94);
-    addMeshPart(ctx, 'chest', capGeo, material, 'sleeve', start.x - sign * 0.042, start.y + 0.004, start.z);
+    // Two shoulder caps: one anchored to the chest to bridge torso and sleeve, and one
+    // anchored to the shoulder joint to cap the rotating sleeve so no gap opens between
+    // them in raised-arm poses (hand-on-hip etc.).
+    const chestCap = new THREE.SphereGeometry(rShoulder * 1.06, 22, 14);
+    chestCap.scale(1.0, 0.82, 0.96);
+    addMeshPart(ctx, 'chest', chestCap, material, 'sleeve', start.x - sign * 0.038, start.y + 0.008, start.z);
+    const armCap = new THREE.SphereGeometry(rShoulder * 1.0, 20, 12);
+    armCap.scale(0.96, 0.86, 0.96);
+    addMeshPart(ctx, `shoulder${side}`, armCap, material, 'sleeve', start.x - sign * 0.01, start.y + 0.012, start.z);
 
     if (sleeve === 'cap' || sleeve === 'short') {
       const length = sleeve === 'cap' ? Math.min(0.14, upperLen * 0.36) : Math.min(0.23, upperLen * 0.56);
@@ -916,14 +920,23 @@ export function addBottoms(ctx: BuildContext, options: BottomsOptions): BottomsI
   const seamMat = threadMaterial(options.kind === 'jeans' ? '#caa66a' : hexMix(design.color, '#1f1915', 0.45));
   const ease = ctx.ease + (options.kind === 'jeans' ? 0.004 : options.kind === 'sportShorts' || options.kind === 'churidar' ? 0.002 : 0.008);
   const waistY = options.waistY ?? frame.waistY + 0.035;
-  const seatBottom = frame.hipJointY - 0.055;
   const flare = options.kind === 'trousers' ? 0.015 : 0.006;
-
-  const levels = [seatBottom, frame.hipJointY - 0.01, frame.hipJointY + 0.035, frame.pelvisY + 0.015, frame.pelvisY + 0.06, frame.waistY, waistY];
-  const rings: LoftRing[] = levels.map((y) => {
-    const radius = torsoRadiusAt(frame, y, ease + 0.004, flare);
-    return { y, rx: radius.rx, rz: radius.rz * 0.98 };
-  });
+  const hipRadius = torsoRadiusAt(frame, frame.pelvisY, ease + 0.004, flare);
+  // Rounded seat closure below the hips so the pelvis shell overlaps the thigh tubes and no
+  // skin or inner faces show through the crotch when the legs move.
+  const seatRings: LoftRing[] = [
+    { y: frame.hipJointY - 0.145, rx: hipRadius.rx * 0.26, rz: hipRadius.rz * 0.3 },
+    { y: frame.hipJointY - 0.105, rx: hipRadius.rx * 0.6, rz: hipRadius.rz * 0.64 },
+    { y: frame.hipJointY - 0.06, rx: hipRadius.rx * 0.88, rz: hipRadius.rz * 0.88 },
+  ];
+  const levels = [frame.hipJointY - 0.005, frame.hipJointY + 0.035, frame.pelvisY + 0.015, frame.pelvisY + 0.06, frame.waistY, waistY];
+  const rings: LoftRing[] = [
+    ...seatRings,
+    ...levels.map((y) => {
+      const radius = torsoRadiusAt(frame, y, ease + 0.004, flare);
+      return { y, rx: radius.rx, rz: radius.rz * 0.98 };
+    }),
+  ];
   const hipShell = loftGeometry(rings, { segments: 36 });
   rippleShell(hipShell, options.kind === 'trousers' ? 0.0008 : 0.0018, { frequencyY: 28, frequencyTheta: 5 });
   addPart(ctx, 'pelvis', hipShell, material, 'leg');
@@ -1134,7 +1147,7 @@ function addSewnPocket(
       }
       rows.push(row);
     }
-    addPart(ctx, anchor, gridGeometry(rows), material, 'detail');
+    addPart(ctx, anchor, gridGeometry(rows, { flip: true, uvScale: [width * 1.1, height * 1.3] }), material, 'detail');
     const outline = [
       new THREE.Vector3(xCenter - width / 2, yTop, frontZAt(frame, yTop, xCenter - width / 2, ctx.ease + 0.014) + 0.004),
       new THREE.Vector3(xCenter + width / 2, yTop, frontZAt(frame, yTop, xCenter + width / 2, ctx.ease + 0.014) + 0.004),
@@ -1178,7 +1191,7 @@ export function addSewnPocketOnTorso(
     }
     rows.push(row);
   }
-  addPart(ctx, info.anchor, gridGeometry(rows), ctx.baseMat, 'detail');
+  addPart(ctx, info.anchor, gridGeometry(rows, { flip: true, uvScale: [width * 1.1, height * 1.3] }), ctx.baseMat, 'detail');
   const outline = [
     new THREE.Vector3(xCenter - width / 2, yTop, info.frontZAt(yTop, xCenter - width / 2) + 0.014),
     new THREE.Vector3(xCenter + width / 2, yTop, info.frontZAt(yTop, xCenter + width / 2) + 0.014),
@@ -1198,7 +1211,7 @@ export function addSewnPocketOnTorso(
       }
       flapRows.push(row);
     }
-    addPart(ctx, info.anchor, gridGeometry(flapRows), ctx.baseMat, 'detail');
+    addPart(ctx, info.anchor, gridGeometry(flapRows, { flip: true, uvScale: [width * 1.1, height * 0.4] }), ctx.baseMat, 'detail');
   }
 }
 
@@ -1309,7 +1322,7 @@ export function addDrapedRibbon(
     }
     rows.push(row);
   }
-  const geometry = gridGeometry(rows);
+  const geometry = gridGeometry(rows, { flip: true });
   if (geometry.getAttribute('position').count === 0) return null;
   const mesh = addPart(ctx, anchor, geometry, material, options.kind ?? 'drape');
   if (options.simulate) mesh.userData.clothSim = { rows: segments + 1, cols, pinRows: options.simulatePinRows ?? 1 };

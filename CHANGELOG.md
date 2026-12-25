@@ -2,6 +2,17 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] — 2026-12-26
+
+### Fixed
+
+- Character face/hair: aligned scanned head with the rig (depth/slimming), added procedural eyebrows, fixed hairlines/caps for short, fade, bun, ponytail, braid and other styles; resized procedural eyeballs to scanned eye centres.
+- Garments: dual shoulder caps (chest + arm) stop shoulder gaps in raised-arm poses; corrected grid winding/UV scale for inner shirt V, collar tips, tie, sash tails, pockets and kangaroo pocket; smaller buttons; hand-on-hip IK moved outside the hip; trousers seat closure fixes crotch skin/flap; kurta rebuilt as one continuous tunic; male wedding floating hem hoop removed; clean wedding sash; hoodie/skirt/coat/formal shirt verified.
+
+### Changed
+
+- Android version `0.4.2` (code 6); service-worker cache v6; README/docs/screenshots updated.
+
 ## [0.4.1] — 2026-12-26
 
 ### Fixed

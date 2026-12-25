@@ -1091,6 +1091,7 @@ export function createCharacter(
   const teeth = new THREE.Mesh(ownGeometry(new THREE.BoxGeometry(0.025, 0.0035, 0.0025)), ownMaterial(makeMaterial('#f4f0e8', 0.35)));
   let scannedMorphs: number[] | null = null;
   let scannedDict: Record<string, number> = {};
+  let scannedBrowGroup: THREE.Group | null = null;
   const eyeY = 0.01;
   const eyeX = 0.032;
   const faceZ = (x: number, y: number): number => {
@@ -1325,7 +1326,10 @@ export function createCharacter(
     faceMat.customProgramCacheKey = () => `face-skin-match:${skinColor}`;
     const faceGroup = new THREE.Group();
     faceGroup.name = 'scanned-face';
-    faceGroup.position.set(0, 0.01, hz - 0.0125);
+    // Align the scan with the rig's head frame: slimmer for female models and scaled in
+    // depth so the nose/forehead sit inside the same silhouette as the hair volume.
+    faceGroup.position.set(0, 0.01, 0.068);
+    faceGroup.scale.set(appearance.gender === 'female' ? 0.93 : 0.97, 1, 0.9);
     head.add(faceGroup);
     const headScan = new THREE.Mesh(faceTemplate.headGeometry, faceMat);
     headScan.name = 'scanned-head';
@@ -1367,6 +1371,35 @@ export function createCharacter(
     if (faceTemplate.teethGeometry) {
       const teethMesh = new THREE.Mesh(faceTemplate.teethGeometry, ownMaterial(makeMaterial('#ece5d8', 0.4)));
       faceGroup.add(teethMesh);
+    }
+    // Expressive eyebrows resting on the scanned brow ridge so expressions read clearly
+    scannedBrowGroup = new THREE.Group();
+    scannedBrowGroup.name = 'scanned-brows';
+    faceGroup.add(scannedBrowGroup);
+    for (const side of [-1, 1]) {
+      const rows: THREE.Vector3[][] = [];
+      const cols = 8;
+      for (let c = 0; c <= cols; c++) {
+        const t = c / cols;
+        const lx = side * (0.011 + t * 0.044);
+        const arch = Math.sin(t * Math.PI * 0.72) * 0.0042 - t * 0.0016;
+        const baseHalf = appearance.gender === 'female' ? 0.0023 : 0.0029;
+        const half = baseHalf * (1 - Math.pow(t, 1.35) * 0.78) * (0.72 + Math.sin(Math.min(1, t * 3.4) * Math.PI * 0.5) * 0.28);
+        const ax = Math.abs(lx);
+        let surfaceZ: number;
+        if (ax <= 0.012) surfaceZ = 0.0335;
+        else if (ax <= 0.03) surfaceZ = THREE.MathUtils.lerp(0.0335, 0.0315, (ax - 0.012) / 0.018);
+        else surfaceZ = THREE.MathUtils.lerp(0.0315, 0.0205, Math.min(1, (ax - 0.03) / 0.03));
+        const row: THREE.Vector3[] = [];
+        for (const dy of [-half, 0, half]) {
+          row.push(new THREE.Vector3(lx, 0.0215 + arch + dy, surfaceZ + 0.0032 - Math.abs(dy) * 0.15));
+        }
+        rows.push(row);
+      }
+      const browMesh = new THREE.Mesh(ownGeometry(gridGeometry(rows, { flip: side > 0 })), browMaterial);
+      browMesh.name = side < 0 ? 'scanned-browL' : 'scanned-browR';
+      browMesh.castShadow = false;
+      scannedBrowGroup.add(browMesh);
     }
   }
 
@@ -1675,7 +1708,7 @@ export function createCharacter(
     };
 
     if (style === 'short') {
-      addCap(0.74, 0.2, -0.42, 0.004, 0.022, 0.004, 0.005);
+      addCap(0.62, 0.1, -0.45, 0.004, 0.02, 0.004, 0.004);
       // Swept voluminous top clumps blending into the cap
       for (let i = 0; i < (lod === 'high' ? 5 : 3); i++) {
         const u = i / Math.max(1, (lod === 'high' ? 5 : 3) - 1);
@@ -1694,7 +1727,7 @@ export function createCharacter(
         ], 0.01, 0.004, 0.4);
       }
     } else if (style === 'fade') {
-      addCap(0.86, 0.34, 0.04, 0.0028, 0.016, 0.0035, 0.002);
+      addCap(0.7, 0.22, 0.02, 0.003, 0.014, 0.0035, 0.002);
       for (let i = 0; i < (lod === 'high' ? 6 : 3); i++) {
         const u = i / Math.max(1, (lod === 'high' ? 6 : 3) - 1);
         const p0 = hairPoint(-0.35 + u * 0.25, 1.16, 0.015);
@@ -1721,49 +1754,49 @@ export function createCharacter(
         groove: 0.003, waveBottom: 0.008,
       });
     } else if (style === 'bun') {
-      addCap(0.72, 0.16, -0.42, 0.004, 0.017, 0.003, 0.003);
-      const bunCenter = new THREE.Vector3(0, 0.104, -0.084);
+      addCap(0.58, 0.12, -0.45, 0.004, 0.018, 0.003, 0.003);
+      const bunCenter = new THREE.Vector3(0, 0.118, -0.092);
       const bun = new THREE.SphereGeometry(1, 24, 18);
-      transformGeometry(bun, [bunCenter.x, bunCenter.y, bunCenter.z], [0, 0, 0], [0.055, 0.052, 0.05]);
+      transformGeometry(bun, [bunCenter.x, bunCenter.y, bunCenter.z], [0, 0, 0], [0.052, 0.05, 0.048]);
       baseGeoms.push(bun);
       for (let i = 0; i < 5; i++) {
-        const coil = new THREE.TorusGeometry(0.044 - i * 0.0025, 0.011, 8, 24, Math.PI * (1.3 + i * 0.08));
+        const coil = new THREE.TorusGeometry(0.042 - i * 0.0025, 0.0105, 8, 24, Math.PI * (1.3 + i * 0.08));
         coil.rotateX(Math.PI / 2 + (i - 2) * 0.2);
         coil.rotateY(i * 1.1);
         coil.translate(bunCenter.x, bunCenter.y + (i - 2) * 0.006, bunCenter.z);
         baseGeoms.push(coil);
       }
-      const pin = new THREE.CylinderGeometry(0.0032, 0.0022, 0.17, 8);
+      const pin = new THREE.CylinderGeometry(0.0032, 0.0022, 0.16, 8);
       pin.rotateZ(Math.PI / 2 - 0.24);
       pin.rotateY(0.14);
       pin.translate(0, bunCenter.y, bunCenter.z);
       addSharedHairPin(pin);
       for (const side of [-1, 1]) {
         addStrand(baseGeoms, [
-          new THREE.Vector3(side * (hx + 0.004), 0.04, 0.026),
-          new THREE.Vector3(side * (hx + 0.02), -0.03, 0.047),
-          new THREE.Vector3(side * (hx + 0.03), -0.115, 0.055),
-        ], 0.007, 0.002, 0.5);
+          new THREE.Vector3(side * (hx - 0.002), 0.038, 0.03),
+          new THREE.Vector3(side * (hx + 0.008), -0.01, 0.04),
+          new THREE.Vector3(side * (hx + 0.012), -0.068, 0.036),
+        ], 0.006, 0.0018, 0.5);
       }
     } else if (style === 'ponytail') {
-      addCap(0.72, 0.18, -0.4, 0.004, 0.016, 0.0028, 0.002);
-      const tiePoint = new THREE.Vector3(0, 0.08, -0.112);
-      const tie = new THREE.TorusGeometry(0.027, 0.007, 8, 18);
+      addCap(0.6, 0.14, -0.42, 0.004, 0.018, 0.003, 0.002);
+      const tiePoint = new THREE.Vector3(0, 0.096, -0.096);
+      const tie = new THREE.TorusGeometry(0.03, 0.008, 8, 18);
       tie.rotateX(Math.PI / 2.35);
       tie.translate(tiePoint.x, tiePoint.y, tiePoint.z);
       addSharedHairTie(tie);
       const ponyCount = lod === 'high' ? 5 : 2;
       for (let i = 0; i < ponyCount; i++) {
         const u = i / (ponyCount - 1);
-        const start = tiePoint.clone().add(new THREE.Vector3((u - 0.5) * 0.024, 0.005, -0.008));
-        const p1 = new THREE.Vector3((u - 0.5) * 0.05, 0.02, -0.155);
-        const p2 = new THREE.Vector3((u - 0.5) * 0.075 + 0.016, -0.075 - random() * 0.018, -0.198);
-        const p3 = new THREE.Vector3((u - 0.5) * 0.09 + 0.012, -0.23 - random() * 0.03, -0.2 + (u - 0.5) * 0.035);
-        const p4 = new THREE.Vector3((u - 0.5) * 0.075, -0.35 + Math.abs(u - 0.5) * 0.055, -0.17 + (u - 0.5) * 0.04);
-        addStrand(swayGeoms, [start, p1, p2, p3, p4], 0.017, 0.004, 0.75);
+        const start = tiePoint.clone().add(new THREE.Vector3((u - 0.5) * 0.026, 0.004, -0.006));
+        const p1 = new THREE.Vector3((u - 0.5) * 0.055, 0.112 + (u - 0.5) * 0.006, -0.15);
+        const p2 = new THREE.Vector3((u - 0.5) * 0.08 + 0.014, 0.02 - random() * 0.012, -0.196);
+        const p3 = new THREE.Vector3((u - 0.5) * 0.095 + 0.012, -0.145 - random() * 0.025, -0.205 + (u - 0.5) * 0.03);
+        const p4 = new THREE.Vector3((u - 0.5) * 0.08, -0.295 + Math.abs(u - 0.5) * 0.05, -0.18 + (u - 0.5) * 0.04);
+        addStrand(swayGeoms, [start, p1, p2, p3, p4], 0.019, 0.0045, 0.75);
       }
     } else if (style === 'curly') {
-      addCap(0.72, 0.05, -0.58, 0.007, 0.023, 0.002, 0);
+      addCap(0.56, 0.05, -0.6, 0.006, 0.02, 0.002, 0);
       const curlCount = lod === 'high' ? 52 : 24;
       for (let i = 0; i < curlCount; i++) {
         const lon = THREE.MathUtils.lerp(-Math.PI, Math.PI, random());
@@ -1784,27 +1817,24 @@ export function createCharacter(
         }
       }
     } else if (style === 'braid') {
-      addCap(0.74, 0.11, -0.48, 0.004, 0.019, 0.0032, 0.004);
-      const path: THREE.Vector3[] = [];
-      for (let i = 0; i <= 12; i++) {
-        const t = i / 12;
-        path.push(new THREE.Vector3(
-          0.074 + t * 0.038 + Math.sin(t * Math.PI) * 0.02,
-          -0.012 - t * 0.405,
-          -0.032 + t * 0.112,
-        ));
-      }
+      addCap(0.6, 0.1, -0.48, 0.004, 0.018, 0.0032, 0.003);
+      const path: THREE.Vector3[] = [
+        new THREE.Vector3(0.086, 0.01, 0.03),
+        new THREE.Vector3(0.1, -0.085, 0.062),
+        new THREE.Vector3(0.112, -0.2, 0.118),
+        new THREE.Vector3(0.122, -0.32, 0.132),
+        new THREE.Vector3(0.12, -0.43, 0.124),
+      ];
       addStrand(swayGeoms, path, 0.02, 0.009, 0.8);
-      for (let i = 0; i < path.length - 1; i++) {
-        const p = path[i]!;
-        const next = path[i + 1]!;
-        const mid = p.clone().lerp(next, 0.5);
-        const size = 0.025 - i * 0.0008;
+      for (let i = 0; i < 14; i++) {
+        const t = i / 13;
+        const pp = new THREE.CatmullRomCurve3(path).getPoint(t);
+        const size = 0.022 - t * 0.009;
         for (const side of [-1, 1]) {
           const lobe = new THREE.SphereGeometry(size, 10, 8);
           lobe.scale(0.82, 1.42, 0.72);
           lobe.rotateZ(side * 0.64);
-          lobe.translate(mid.x + side * 0.008, mid.y, mid.z + side * 0.003);
+          lobe.translate(pp.x + side * 0.008, pp.y, pp.z + side * 0.004);
           swayGeoms.push(lobe);
         }
       }
@@ -1817,11 +1847,11 @@ export function createCharacter(
         end.clone(),
         end.clone().add(new THREE.Vector3(0.006, -0.04, 0.012)),
         end.clone().add(new THREE.Vector3(0.002, -0.085, 0.02)),
-      ], 0.014, 0.003, 0.8);
+      ], 0.013, 0.003, 0.8);
       for (const side of [-1, 1]) {
         addStrand(baseGeoms, [
-          new THREE.Vector3(side * (hx + 0.008), 0.04, 0.02),
-          new THREE.Vector3(side * (hx + 0.022), -0.02, 0.04),
+          new THREE.Vector3(side * (hx - 0.002), 0.042, 0.028),
+          new THREE.Vector3(side * (hx + 0.008), -0.008, 0.038),
         ], 0.006, 0.002, 0.5);
       }
     }
@@ -2259,7 +2289,7 @@ export function createCharacter(
     } else if (currentClip === 'shop') {
       solveArm('R', new THREE.Vector3(0.14, frame.chestY + 0.035 + Math.sin(clipTime * 1.6) * 0.01, frame.chestZ + 0.24), rightPole, ikBlend);
     } else if (currentClip === 'pose') {
-      solveArm('R', new THREE.Vector3(frame.hipHalfX * 0.82, frame.waistY + 0.015, frame.hipZ * 0.45), new THREE.Vector3(frame.hipHalfX + 0.45, frame.waistY - 0.12, -0.05), ikBlend);
+      solveArm('R', new THREE.Vector3(frame.hipHalfX * 0.86 + 0.05, frame.waistY + 0.02, frame.hipZ * 0.62), new THREE.Vector3(frame.hipHalfX + 0.45, frame.waistY - 0.12, -0.05), ikBlend);
     }
     if (manualReach.R) solveArm('R', manualReach.R, rightPole, 1);
     if (manualReach.L) solveArm('L', manualReach.L, leftPole, 1);
@@ -2287,6 +2317,7 @@ export function createCharacter(
     }
     const blinkPhase = blinkProgress > 0 ? Math.sin((blinkProgress / 0.13) * Math.PI) : 0;
     if (scannedMorphs) {
+      if (scannedBrowGroup) scannedBrowGroup.position.y = expressionParams.browRaise * 2.2;
       const morphs = scannedMorphs;
       const setMorph = (name: string, value: number): void => {
         const index = scannedDict[name];

@@ -149,7 +149,7 @@ function addInnerShirtV(ctx: BuildContext, info: TorsoInfo): void {
     }
     rows.push(row);
   }
-  addPart(ctx, info.anchor, gridGeometry(rows), mat, 'lining');
+  addPart(ctx, info.anchor, gridGeometry(rows, { flip: true, uvScale: [0.14, 0.22] }), mat, 'lining');
   // Shirt collar tips visible at the lapel opening
   for (const side of [-1, 1]) {
     const collarRows: THREE.Vector3[][] = [];
@@ -163,7 +163,7 @@ function addInnerShirtV(ctx: BuildContext, info: TorsoInfo): void {
       }
       collarRows.push(row);
     }
-    addPart(ctx, info.anchor, gridGeometry(collarRows, { flip: side < 0 }), mat, 'collar');
+    addPart(ctx, info.anchor, gridGeometry(collarRows, { flip: side > 0, uvScale: [0.07, 0.07] }), mat, 'collar');
   }
   const seam = threadMaterial('#d8cfbf');
   const placketPoints: THREE.Vector3[] = [];
@@ -192,7 +192,7 @@ function addKangarooPocket(ctx: BuildContext, info: TorsoInfo): void {
     }
     rows.push(row);
   }
-  addPart(ctx, info.anchor, gridGeometry(rows), ctx.baseMat, 'detail');
+  addPart(ctx, info.anchor, gridGeometry(rows, { flip: true, uvScale: [0.34, 0.24] }), ctx.baseMat, 'detail');
   const seam = threadMaterial(hexMix(ctx.design.color, '#191411', 0.4));
   for (const side of [-1, 1]) {
     const edge = rows.map((row) => row[side < 0 ? 0 : 6]!.clone().add(new THREE.Vector3(0, 0, 0.002)));
@@ -258,8 +258,8 @@ function addSplitTunicLower(ctx: BuildContext, topY: number, bottomY: number): v
       const t = i / levels;
       const y = THREE.MathUtils.lerp(topY, bottomY, t);
       const radius = torsoRadiusAt(frame, Math.max(frame.hipJointY - 0.04, y), ctx.ease + 0.012, 0);
-      const flare = 0.1 * Math.pow(t, 1.3);
-      rings.push({ y, rx: radius.rx + flare, rz: radius.rz + flare, fold: 0.028 * t });
+      const flare = 0.032 * Math.pow(t, 1.25);
+      rings.push({ y, rx: radius.rx + flare, rz: radius.rz + flare, fold: 0.014 * t });
     }
     const geometry = loftGeometry(rings, { segments: 34, startAngle: start, endAngle: end, foldCount: 9 });
     addPart(ctx, 'pelvis', geometry, material, 'body');
@@ -269,7 +269,7 @@ function addSplitTunicLower(ctx: BuildContext, topY: number, bottomY: number): v
       const t = i / levels;
       const y = THREE.MathUtils.lerp(topY, bottomY, t);
       const radius = torsoRadiusAt(frame, Math.max(frame.hipJointY - 0.04, y), ctx.ease + 0.014, 0);
-      const flare = 0.1 * Math.pow(t, 1.3) + 0.004;
+      const flare = 0.032 * Math.pow(t, 1.25) + 0.004;
       leftEdge.push(new THREE.Vector3(Math.sin(start) * (radius.rx + flare), y, Math.cos(start) * (radius.rz + flare)));
       rightEdge.push(new THREE.Vector3(Math.sin(end) * (radius.rx + flare), y, Math.cos(end) * (radius.rz + flare)));
     }
@@ -410,7 +410,7 @@ function addOuterTailoring(ctx: BuildContext, bottomY: number, collarOverride: G
 function addTailoredFrontDetails(ctx: BuildContext, info: TorsoInfo, buttonCount: number): void {
   const { frame, design } = ctx;
   const seam = threadMaterial(hexMix(design.color, '#1b1613', 0.42));
-  const buttonGeo = sharedGeometry('blazer-button', () => new THREE.CylinderGeometry(0.011, 0.011, 0.004, 14));
+  const buttonGeo = sharedGeometry('blazer-button', () => new THREE.CylinderGeometry(0.0085, 0.0085, 0.0035, 14));
   const closureBottom = Math.max(info.bottomY + 0.12, frame.waistY - 0.08);
   const closureTop = frame.waistY + 0.09;
   for (let i = 0; i < buttonCount; i++) {
@@ -511,7 +511,7 @@ function buildSuit(ctx: BuildContext): void {
     new THREE.Vector3(0, frame.chestY - 0.01, info.frontZAt(frame.chestY - 0.01, 0) + 0.04),
     new THREE.Vector3(0, frame.chestY - 0.22, info.frontZAt(frame.chestY - 0.22, 0) + 0.046),
   ];
-  addDrapedRibbon(ctx, info.anchor, tiePoints, 0.052, tieMat, { kind: 'detail', taper: 0.35, folds: 0.002, segments: 14, borderColor: '#3d4a54' });
+  addDrapedRibbon(ctx, info.anchor, tiePoints, 0.044, tieMat, { kind: 'detail', taper: 0.35, folds: 0.002, segments: 14, borderColor: '#3d4a54' });
   addBottoms(ctx, { kind: 'trousers', endY: pantsEndY(ctx, 'trousers'), material: ctx.design.pattern !== 'solid' && ctx.design.patternPlacement === 'all' ? ctx.patternMat : ctx.baseMat });
   decorateLower(ctx, frame.waistY - 0.08);
   if (design.belt) addMidiBeltCm(ctx, frame.waistY + 0.015);
@@ -674,18 +674,20 @@ function buildSaree(ctx: BuildContext): void {
 function buildKurta(ctx: BuildContext): void {
   const { frame, design } = ctx;
   const hemY = clamp(frame.kneeY + 0.06 + (design.garmentLength - 1) * 0.28, frame.kneeY - 0.05, frame.ankleY + 0.08);
+  // One continuous straight tunic from shoulder to knee (no waist seam)
+  const tunicFlare = 0.035;
   const info = addTorso(ctx, {
-    bottomY: frame.waistY - 0.01,
+    bottomY: hemY,
     neckline: 'collared',
     collar: design.collar === 'none' ? 'mandarin' : design.collar,
     extraEase: 0.004,
+    flareBelowHip: tunicFlare,
   });
   addSleeves(ctx, { sleeve: design.sleeve === 'sleeveless' ? 'long' : design.sleeve });
   decorateTorso(ctx, info, {
     pattern: true, logo: true, embroidery: true, buttons: true,
     zipper: design.zipper, pockets: design.pockets > 0, belt: false,
   });
-  addSplitTunicLower(ctx, frame.waistY + 0.015, hemY);
   addBottoms(ctx, { kind: 'churidar', endY: frame.ankleY + 0.015, skipWaistband: true });
   if (design.pockets > 0) {
     addSewnPocketOnTorso(ctx, info, 0.092, frame.waistY - 0.02, 0.085, 0.09, 'patch');
@@ -768,8 +770,9 @@ function buildWedding(ctx: BuildContext): void {
     });
     addTailoredFrontDetails(ctx, info, 4);
     addBottoms(ctx, { kind: 'churidar', endY: frame.ankleY + 0.016, skipWaistband: true });
-    addSash(ctx, info, goldBorder, 0.05);
-    addEmbroideryBand(ctx, 'pelvis', hemY + 0.04, frame.hipHalfX + ctx.ease + 0.1, frame.hipZ + ctx.ease + 0.09, 85);
+    addSash(ctx, info, goldBorder, 0.05, false);
+    const hemRadius = info.radiusAt(hemY + 0.04);
+    addEmbroideryBand(ctx, 'pelvis', hemY + 0.04, hemRadius.rx + 0.006, hemRadius.rz + 0.006, 85);
     return;
   }
   const waistY = frame.waistY + 0.01;
@@ -806,7 +809,7 @@ function buildWedding(ctx: BuildContext): void {
     material: veilMaterial(hexMix(design.color, '#ffffff', 0.62)),
     waistband: false,
   });
-  addSash(ctx, bodice, goldBorder, 0.036);
+  addSash(ctx, bodice, goldBorder, 0.036, false);
   addEmbroideryBand(ctx, 'pelvis', floorY + 0.12, frame.hipHalfX + ctx.ease + 0.58, frame.hipZ + ctx.ease + 0.5, 95);
   // Cathedral veil attached to the head
   const veilTop = frame.headY + 0.04;

@@ -1,4 +1,4 @@
-# Performance report — v0.4.1
+# Performance report — v0.4.2
 
 Measurements from the shared Chromium browser on this Mac (WebGL2 fallback), 1280×800 desktop and 393×852 phone viewport. Indicative only; not Android hardware benchmarks.
 
