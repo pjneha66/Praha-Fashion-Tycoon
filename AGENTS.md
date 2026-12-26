@@ -24,8 +24,8 @@
 - `public/models/facecap.glb`, `public/basis/` — bundled Three.js example face model (Face Cap) and KTX2 transcoder.
 - `public/textures/` — Poly Haven CC0 photoscanned PBR maps (`marble_01`, `metal_plate_02`, `granite_tile_02`; diff/nor_gl/rough/disp 1k JPGs) and attribution README used by the runway stage.
 - `test/*.ts` — 33 node:test suites.
-- `android/` — Capacitor 8.7.2 shell, versionName `0.6.0`, versionCode 8; release signing loads optional local `android/keystore.properties` + `android/keystore/praha-release.jks` (gitignored).
-- `docs/`, `artifacts/v0.6.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
+- `android/` — Capacitor 8.7.2 shell, versionName `0.6.1`, versionCode 9, landscape-only (`sensorLandscape`); `MainActivity` applies system-bar/cutout insets; release signing loads optional local `android/keystore.properties` + `android/keystore/praha-release.jks` (gitignored).
+- `docs/`, `artifacts/v0.6.1/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
 
 ## Invariants
 
@@ -42,6 +42,8 @@
 - Layer convention: layer 0 = reflected/refracted scene (models, palace, dais, koi, guests), layer 1 = reflection receivers and overlays excluded from `Reflector` and refraction passes (marble floors/decks, water surfaces, sky dome, cliffs, groves, grass, ivy, waterfall sheets, particles). The main camera enables layer 1; each mode swaps the active `Reflector`, water material and `gtaoHidden` list through `RunwayPostFX.setStage`.
 - Gait invariant: `applyFootIK` lowers `rig.position.y` by a per-clip crouch so foot-IK targets stay reachable and knees bend; `clipTime` advances with `mixer.timeScale`; move speeds must match the clip's natural stride (walk 0.9 m/s, runway 1.123 m/s) or feet will slide.
 - v0.5–v0.6 effects (CSM/PCSS, `Reflector`, ripple simulation, refraction, composer post FX, sky dome/clouds, procedural garden) are WebGL2-only; WebGPU keeps the direct render path. Do not remove the `webglRenderer` guards.
+- `lowPowerRendering` (effects.ts) is the mobile profile: keep it free of extra scene passes (GTAO/bloom/refraction), small render targets, lighter shaders and reduced particles; it is detected from the user agent/pointer or overridden with `?lowpower=1|0`.
+- Android app is landscape-only (`android:screenOrientation="sensorLandscape"`); keep the landscape-phone CSS rules and MainActivity inset padding in sync with the mobile HUD.
 
 ## Verification
 

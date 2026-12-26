@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { addShaderHook, fxTime } from './effects.ts';
+import { addShaderHook, fxTime, lowPowerRendering } from './effects.ts';
 
 // ---------------------------------------------------------------------------
 // Sky dome with volumetric cloud deck + golden-hour sun
@@ -13,6 +13,9 @@ const SKY_VERTEX = /* glsl */ `
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
+
+const skyFbmOctaves = lowPowerRendering ? 2 : 4;
+const skyFbmNormalise = lowPowerRendering ? 1.25 : 1.0;
 
 const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uSunDir;
@@ -38,12 +41,12 @@ const SKY_FRAGMENT = /* glsl */ `
   float fxSkyFbm( vec2 p ) {
     float value = 0.0;
     float amplitude = 0.55;
-    for ( int i = 0; i < 4; i ++ ) {
+    for ( int i = 0; i < ${skyFbmOctaves}; i ++ ) {
       value += amplitude * fxSkyNoise( p );
       p = p * 2.03 + vec2( 13.7, 7.1 );
       amplitude *= 0.5;
     }
-    return value;
+    return value * ${skyFbmNormalise.toFixed(3)};
   }
 
   vec3 fxSkyBase( vec3 dir, vec3 sunDir ) {
@@ -60,8 +63,8 @@ const SKY_FRAGMENT = /* glsl */ `
   float fxCloudField( vec2 p ) {
     float base = fxSkyFbm( p * 0.85 );
     float detail = fxSkyFbm( p * 2.9 + vec2( 11.3, 4.7 ) );
-    float billow = fxSkyFbm( p * 6.1 + vec2( 3.1, 9.2 ) );
-    return base * 0.62 + detail * 0.28 + billow * 0.10;
+    ${lowPowerRendering ? 'float billow = 0.0;' : 'float billow = fxSkyFbm( p * 6.1 + vec2( 3.1, 9.2 ) );'}
+    return base * 0.62 + detail * 0.28 + billow * ${lowPowerRendering ? '0.0' : '0.10'};
   }
 
   void main() {
@@ -78,7 +81,7 @@ const SKY_FRAGMENT = /* glsl */ `
       float thick = smoothstep( threshold + 0.04, threshold + 0.17, field );
       vec2 sunXZ = normalize( sunDir.xz + vec2( 0.0001, 0.0001 ) );
       float towardSun = fxCloudField( p + sunXZ * 0.16 );
-      float awaySun = fxCloudField( p - sunXZ * 0.16 );
+      ${lowPowerRendering ? 'float awaySun = field;' : 'float awaySun = fxCloudField( p - sunXZ * 0.16 );'}
       float lit = clamp( 0.3 + ( field - towardSun ) * 11.0 + ( awaySun - field ) * 2.5 + pow( cosSun, 3.0 ) * 0.28, 0.0, 1.0 );
       lit *= 1.0 - thick * 0.32;
       vec3 cloudCol = mix( uCloudShade, uCloudLit, lit );
@@ -201,7 +204,7 @@ export function createSkyDome(
     depthTest: false,
     fog: false,
   });
-  const geometry = new THREE.SphereGeometry(72, 48, 24);
+  const geometry = new THREE.SphereGeometry(72, lowPowerRendering ? 28 : 48, lowPowerRendering ? 14 : 24);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'sky-dome';
   mesh.renderOrder = -1000;
@@ -439,7 +442,7 @@ const PARTICLE_FRAGMENT = /* glsl */ `
 `;
 
 export function createParticleSystem(options: ParticleSystemOptions): THREE.Points {
-  const count = options.count;
+  const count = lowPowerRendering ? Math.max(6, Math.round(options.count * 0.45)) : options.count;
   const seeds = new Float32Array(count * 4);
   const sizes = new Float32Array(count);
   const positions = new Float32Array(count * 3);

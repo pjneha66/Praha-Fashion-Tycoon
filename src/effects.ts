@@ -11,6 +11,29 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 /** Shared animation clock for shader hooks (wind sway, banners, foliage). */
 export const fxTime = { value: 0 };
 
+/**
+ * Mobile / low-power rendering profile. True on phones and tablets (or with ?lowpower=1):
+ * lighter shadow/cloud shaders, smaller render targets, fewer particles and no extra
+ * GTAO / bloom / refraction scene passes, so the WebView stays responsive on mobile GPUs.
+ */
+export const lowPowerRendering = (() => {
+  if (typeof navigator === 'undefined') return false;
+  try {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('lowpower') === '1') return true;
+      if (params.get('lowpower') === '0') return false;
+    }
+    const ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+    const coarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const screenMin = typeof window !== 'undefined' && window.screen ? Math.min(window.screen.width || 9999, window.screen.height || 9999) : 9999;
+    return coarse && screenMin <= 1024;
+  } catch {
+    return false;
+  }
+})();
+
 // ---------------------------------------------------------------------------
 // PCSS soft shadows (contact-hardening percentage-closer soft shadows)
 //
@@ -37,18 +60,20 @@ export function installSoftShadows(): void {
 
 		`;
   let patched = source.slice(0, pcfStart) + replacement + source.slice(vsmStart);
+  const blockerTaps = lowPowerRendering ? 5 : 12;
+  const filterTaps = lowPowerRendering ? 8 : 16;
   const helper = `float fxPCSS( sampler2D shadowMap, vec2 shadowMapSize, float shadowRadius, vec2 uv, float receiverDepth ) {
 		vec2 texel = 1.0 / shadowMapSize;
 		float rotation = 6.2831853 * fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
 		float cosR = cos( rotation );
 		float sinR = sin( rotation );
 		mat2 rot = mat2( cosR, -sinR, sinR, cosR );
-		float searchRadius = clamp( shadowRadius * 2.4, 2.0, 10.0 );
+		float searchRadius = clamp( shadowRadius * 2.4, 2.0, ${lowPowerRendering ? '7.0' : '10.0'} );
 		float blockers = 0.0;
 		float blockerSum = 0.0;
-		for ( int i = 0; i < 12; i ++ ) {
+		for ( int i = 0; i < ${blockerTaps}; i ++ ) {
 			float fi = float( i ) + 0.5;
-			float radius = sqrt( fi / 12.0 );
+			float radius = sqrt( fi / ${blockerTaps}.0 );
 			float angle = fi * 2.39996323;
 			vec2 offset = rot * ( vec2( cos( angle ), sin( angle ) ) * radius ) * searchRadius * texel;
 			float depth = unpackRGBAToDepth( texture2D( shadowMap, uv + offset ) );
@@ -65,9 +90,9 @@ export function installSoftShadows(): void {
 			shadow = texture2DCompare( shadowMap, uv, receiverDepth );
 		} else {
 			float filterRadius = mix( 1.25, 1.0 + shadowRadius * 2.2, penumbra );
-			float taps = 16.0;
+			float taps = ${filterTaps}.0;
 			shadow = 0.0;
-			for ( int i = 0; i < 16; i ++ ) {
+			for ( int i = 0; i < ${filterTaps}; i ++ ) {
 				float fi = float( i ) + 0.5;
 				float radius = sqrt( fi / taps ) * filterRadius;
 				float angle = fi * 2.39996323;
@@ -1527,7 +1552,7 @@ export class RunwayPostFX {
     this.reflector = options.reflector ?? null;
     this.waterMaterial = options.waterMaterial ?? null;
     this.gtaoHidden = options.gtaoHidden ?? [];
-    this.refractionEnabled = options.refractionEnabled ?? Boolean(options.waterMaterial);
+    this.refractionEnabled = !lowPowerRendering && (options.refractionEnabled ?? Boolean(options.waterMaterial));
     this.effectivePixelRatio = options.pixelRatio;
     this.composer = new EffectComposer(options.renderer);
     this.renderPass = new RenderPass(options.scene, options.camera);
@@ -1536,6 +1561,7 @@ export class RunwayPostFX {
     // GTAO (ground-truth ambient occlusion) runs at 60% resolution and multiplies subtle contact
     // occlusion into the HDR buffer before the cinematic pass.
     this.gtaoPass = new GTAOPass(options.scene, options.camera, Math.max(2, Math.round(options.width * 0.6)), Math.max(2, Math.round(options.height * 0.6)));
+    if (lowPowerRendering) this.gtaoPass.enabled = false;
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.blendIntensity = 0.48;
     this.gtaoPass.updateGtaoMaterial({ radius: 0.32, distanceExponent: 1.2, thickness: 0.9, distanceFallOff: 1.0, scale: 1.0, samples: 8, screenSpaceRadius: false });
@@ -1573,6 +1599,7 @@ export class RunwayPostFX {
     this.composer.addPass(this.cinematicPass);
 
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(options.width, options.height), 0.19, 0.32, 1.25);
+    if (lowPowerRendering) this.bloomPass.enabled = false;
     this.composer.addPass(this.bloomPass);
 
     this.outputPass = new OutputPass();

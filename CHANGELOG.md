@@ -2,6 +2,22 @@
 
 All notable changes to Praha Fashion Tycoon are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] — 2026-12-26
+
+### Added
+
+- Mobile low-power rendering profile (`lowPowerRendering`, auto-detected on Android/iOS phones): lighter PCSS tap counts, 2×512² cascades, 256² planar reflections, 1.0 pixel-ratio cap with 0.5 adaptive floor, reduced 2-octave sky clouds, 4-step POM, refraction/GTAO/bloom passes skipped, reduced particles/grass/koi/cliff resolution/blossom-grove growth, characters moved to layer 1 to skip reflection draw calls, and background `compileAsync` shader warm-up.
+- Landscape-only Android app: `android:screenOrientation="sensorLandscape"`.
+- Edge-to-edge safe-area support: `MainActivity` pads the WebView by system bar and display cutout insets with light system-bar icons; CSS landscape phone layout docks the designer panel to the side of the stage, with safe-area padding.
+
+### Fixed
+
+- Android WebView no longer draws the HUD under the status bar, and the app no longer runs in portrait.
+
+### Changed
+
+- Android version `0.6.1` (code 9); service-worker cache v9; README, AGENTS, test/performance reports, release notes and signed APK artifacts (v0.6.1) updated.
+
 ## [0.6.0] — 2026-12-26
 
 ### Added

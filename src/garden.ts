@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addLeafTranslucency } from './effects.ts';
+import { addLeafTranslucency, lowPowerRendering } from './effects.ts';
 import { addClothWave, addWindSway } from './fx-nature.ts';
 import {
   clampNum,
@@ -924,7 +924,10 @@ export function createCliffBackdrop(options: CliffBackdropOptions = {}): CliffBa
   ];
   const backWallZ = -28.0;
   const backWallHeight = 9.6;
-  const backShape = createCliffGeometry(74, backWallHeight * 0.9, 84, 34, 17, backLumps, 1.4, 0.04);
+  const segScale = lowPowerRendering ? 0.55 : 1;
+  const backSegW = Math.max(20, Math.round(84 * segScale));
+  const backSegH = Math.max(10, Math.round(34 * segScale));
+  const backShape = createCliffGeometry(74, backWallHeight * 0.9, backSegW, backSegH, 17, backLumps, 1.4, 0.04);
   const back = new THREE.Mesh(backShape, material);
   back.position.set(0, 0, backWallZ);
   back.name = 'cliff-back-wall';
@@ -940,7 +943,7 @@ export function createCliffBackdrop(options: CliffBackdropOptions = {}): CliffBa
     { x: 7, y: 2.0, rx: 8, ry: 3.0, depth: 1 },
   ];
   for (const side of [-1, 1]) {
-    const shape = createCliffGeometry(54, 8.4, 68, 28, 31 + side * 7, sideLumps, 0.4, 0.03);
+    const shape = createCliffGeometry(54, 8.4, Math.max(18, Math.round(68 * segScale)), Math.max(8, Math.round(28 * segScale)), 31 + side * 7, sideLumps, 0.4, 0.03);
     const wall = new THREE.Mesh(shape, material);
     wall.position.set(side * 22.0, 0, -4.2);
     wall.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -1078,7 +1081,7 @@ function growTreeSkeleton(seed: number, height: number, crownRadius: number): Tr
   }
   // Attractor cloud in an ellipsoid crown (biased toward the outer shell)
   const attractors: THREE.Vector3[] = [];
-  const attractorTarget = 120;
+  const attractorTarget = lowPowerRendering ? 64 : 120;
   const centerY = height * 0.68;
   const ry = height * 0.3;
   for (let i = 0; i < attractorTarget; i++) {
@@ -1096,9 +1099,10 @@ function growTreeSkeleton(seed: number, height: number, crownRadius: number): Tr
   const influence = crownRadius * 0.78;
   const killDistance = 0.34;
   const stepLength = height * 0.04;
-  const maxNodes = 300;
+  const maxNodes = lowPowerRendering ? 170 : 300;
   const sumVectors = new Map<number, THREE.Vector3>();
-  for (let iteration = 0; iteration < 64; iteration++) {
+  const maxIterations = lowPowerRendering ? 40 : 64;
+  for (let iteration = 0; iteration < maxIterations; iteration++) {
     if (nodes.length >= maxNodes) break;
     sumVectors.clear();
     let remaining = 0;
@@ -1269,7 +1273,9 @@ export interface GrassZone {
 }
 
 export function createGrassField(zones: GrassZone[], seed = 404): THREE.InstancedMesh | null {
-  const total = zones.reduce((sum, zone) => sum + zone.count, 0);
+  const countScale = lowPowerRendering ? 0.45 : 1;
+  const scaledCounts = zones.map((zone) => Math.max(1, Math.round(zone.count * countScale)));
+  const total = scaledCounts.reduce((sum, count) => sum + count, 0);
   if (total <= 0) return null;
   const planeA = new THREE.PlaneGeometry(0.62, 0.58, 1, 2);
   planeA.translate(0, 0.27, 0);
@@ -1292,8 +1298,10 @@ export function createGrassField(zones: GrassZone[], seed = 404): THREE.Instance
   const scale = new THREE.Vector3();
   const euler = new THREE.Euler();
   let cursor = 0;
-  for (const zone of zones) {
-    for (let i = 0; i < zone.count; i++) {
+  for (let zoneIndex = 0; zoneIndex < zones.length; zoneIndex++) {
+    const zone = zones[zoneIndex]!;
+    const zoneCount = scaledCounts[zoneIndex]!;
+    for (let i = 0; i < zoneCount; i++) {
       const x = zone.x0 + rand() * (zone.x1 - zone.x0);
       const z = zone.z0 + rand() * (zone.z1 - zone.z0);
       const s = 0.55 + rand() * 0.85;
@@ -1531,16 +1539,18 @@ export function createKoiSchool(options: KoiSchoolOptions = {}): KoiSchool {
     });
     fishIndex++;
   };
+  const koiScale = lowPowerRendering ? 0.6 : 1;
   if (options.ring) {
     const ring = options.ring;
-    for (let i = 0; i < ring.count; i++) {
+    const ringCount = Math.max(2, Math.round(ring.count * koiScale));
+    for (let i = 0; i < ringCount; i++) {
       const radial = ring.radius + Math.sin(i * 2.37 + 0.6) * ring.spread;
       spawnKoi(
         0,
         0,
         0,
         0,
-        (i / ring.count) * Math.PI * 2 + (i % 2) * 0.4,
+        (i / ringCount) * Math.PI * 2 + (i % 2) * 0.4,
         (0.13 + (i % 3) * 0.025) * (i % 2 === 0 ? 1 : -1) * 1.6,
         ring.baseY + (i % 3) * 0.035,
         radial,
@@ -1551,7 +1561,7 @@ export function createKoiSchool(options: KoiSchoolOptions = {}): KoiSchool {
     }
   } else {
     const channels = options.channels ?? [-1.78, 1.78];
-    const perChannel = options.perChannel ?? 3;
+    const perChannel = Math.max(1, Math.round((options.perChannel ?? 3) * koiScale));
     const centerZ = options.centerZ ?? -3.35;
     const baseRange = options.rangeZ ?? 4.15;
     const baseY = options.baseY ?? 0.105;

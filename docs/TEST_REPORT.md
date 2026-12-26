@@ -1,4 +1,4 @@
-# Test report — v0.6.0
+# Test report — v0.6.1
 
 Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 · npm 10.9.8 · TypeScript 7.1.2 · Vite 7.3.8 · Three.js 0.180.0 · Capacitor 8.7.2
 
@@ -10,8 +10,8 @@ Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 ·
 | TypeScript | `npm run typecheck` | Passed (strict, no errors) |
 | Production build | `npm run build` | Passed — entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,599.61 kB; `dist/models/facecap.glb` 325 KB, `dist/basis/` 570 KB, `dist/textures/` 13 files (~4.5 MB) |
 | Capacitor sync | `npm run android:sync` | Passed |
-| Android Gradle build | `./gradlew clean assembleDebug assembleRelease --no-daemon` (JDK 21, Build-Tools 36.0.0) | **BUILD SUCCESSFUL** (220 tasks) |
-| APK badge | `aapt dump badging` | `com.praha.fashiontycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, targetSdk 36 |
+| Android Gradle build | `./gradlew clean assembleDebug assembleRelease --no-daemon` (JDK 21, Build-Tools 36.0.0) | **BUILD SUCCESSFUL** (221 tasks) |
+| APK badge | `aapt dump badging`, `aapt dump xmltree` | `com.praha.fashiontycoon`, versionName `0.6.1`, versionCode `9`, minSdk 24, targetSdk 36, `screenOrientation=sensorLandscape` |
 | APK integrity / signature | `unzip -t`, `apksigner verify` | Integrity OK; debug APK and release APK both verify with APK Signature Scheme v2 (release signer `CN=Praha Fashion Tycoon`, cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`) |
 | Code graph | `graphify update . --force` | 1,014 nodes, 2,679 edges, 58 communities |
 
@@ -32,10 +32,12 @@ Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 ·
 - Effects inspected in screenshots: volumetric clouds with distinct lit/shade shapes in all three skies, waterfall flow-map sheets and mist particles, refractive koi water with caustics, marble/floor planar reflections, lantern emissive glow with bloom, PCSS soft shadows, GTAO contact shading, god rays and heat haze.
 - Screenshots in `docs/screenshots/`: `atelier-palace-courtyard.jpg`, `boutique-palace-terrace.jpg`, `runway-palace-garden.jpg`, plus prior garment/hair/runway captures.
 - Quality fallback: Low quality and battery saving bypass the composer and use the direct renderer path (shared with the WebGPU fallback path); no new npm dependencies were added — Three addons used are CSM, Reflector, EffectComposer, RenderPass, ShaderPass, OutputPass, GTAOPass, UnrealBloomPass and BufferGeometryUtils from the existing `three` package.
+- Mobile profile (v0.6.1, phone UA → `lowPowerRendering`): landscape phone 852×393 shows the side-panel layout with the full-height stage and no console errors across Atelier, Boutique and Runway; the low-power path renders with the reduced cloud/PCSS shaders, 2-cascade 512² shadows, 256² reflection, no GTAO/bloom/refraction and reduced particles/cliffs/grass; desktop 1280×800 keeps the full-quality path unchanged (no console errors; ~26–45 FPS reported in the headless browser with multiple tabs open).
+- APK manifest checks: `screenOrientation=0x6` (sensorLandscape), versionCode `9`, versionName `0.6.1`; release APK v2-signed with the project release keystore (cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`); debug APK v2-signed with the debug certificate.
 
 ## Not verified in this environment
 
-- No Android emulator/device; APK installation, touch input, native back button and on-device FPS are not device-tested.
+- No Android emulator/device; APK installation, touch input, landscape rotation lock, edge-to-edge insets and on-device FPS/ANR behaviour are not device-tested.
 - Browser exposes no `navigator.gpu`/`VideoFrame` (WebGPU path unverified; the new effects are WebGL2-only) and no `navigator.serviceWorker` (live offline reload not exercised; cache bumped to v8).
 - Visual QA is not exhaustive across every garment × fabric × pose combination; the scanned face, audience and guests remain stylised; performance figures are from the shared desktop headless browser.
 

@@ -36,6 +36,7 @@ import {
   fxTime,
   getNonCSMClone,
   loadPhotoscannedSet,
+  lowPowerRendering,
   tileSource,
   type PhotoscannedSet,
 } from './effects.ts';
@@ -635,6 +636,7 @@ export function disposeThumbnailRenderer(): void {
 
 export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = {}): Promise<FashionScene> {
   const { renderer, backend } = await createRenderer();
+  const mobileLite = lowPowerRendering;
   const webglRenderer = renderer instanceof THREE.WebGLRenderer ? renderer : null;
   if (webglRenderer) await loadFaceTemplate(webglRenderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -719,9 +721,9 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
     cascadedShadows = new CascadedShadows({
       camera,
       parent: scene,
-      cascades: 3,
-      maxFar: 28,
-      shadowMapSize: 1024,
+      cascades: mobileLite ? 2 : 3,
+      maxFar: mobileLite ? 20 : 28,
+      shadowMapSize: mobileLite ? 512 : 1024,
       lightDirection: new THREE.Vector3(3.8, -5.4, -3.9),
       lightIntensity: 2.9,
     });
@@ -731,6 +733,12 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   }
   const csmify = (root: THREE.Object3D): void => {
     cascadedShadows?.applyTo(root);
+  };
+  // Mobile lite: characters/garments live on layer 1 so the planar reflection pass (layer 0) skips
+  // their many skinned draw calls while the main camera still renders them.
+  const applyMobileCharLayer = (root: THREE.Object3D): void => {
+    if (!mobileLite) return;
+    root.traverse((object) => { object.layers.set(1); });
   };
   const applyKeyLight = (color: THREE.ColorRepresentation, intensity: number, position: [number, number, number]): void => {
     keyLight.color.set(color);
@@ -792,7 +800,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   });
   palaceStoneMat.name = 'palace-photoscanned-marble';
   ownedMaterials.push(palaceStoneMat);
-  if (palaceStoneHeight) addParallaxOcclusion(palaceStoneMat, { heightMap: palaceStoneHeight, scale: 0.016, steps: 8 });
+  if (palaceStoneHeight) addParallaxOcclusion(palaceStoneMat, { heightMap: palaceStoneHeight, scale: 0.016, steps: mobileLite ? 4 : 8 });
   const palaceDarkMap = tileOwned(sharedGranite?.map, 1.6, 2.2);
   const palaceDarkNormal = tileOwned(sharedGranite?.normalMap, 1.6, 2.2);
   const palaceDarkMat = new THREE.MeshStandardMaterial({
@@ -881,7 +889,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
   const waterMaterials: THREE.ShaderMaterial[] = [];
   const skyDomes: Partial<Record<SceneMode, ReturnType<typeof createSkyDome>>> = {};
   const koiSchools: Partial<Record<SceneMode, ReturnType<typeof createKoiSchool>>> = {};
-  const rippleSimulation: RippleSimulation | null = webglRenderer ? new RippleSimulation(64, 320) : null;
+  const rippleSimulation: RippleSimulation | null = webglRenderer ? new RippleSimulation(mobileLite ? 40 : 64, mobileLite ? 200 : 320) : null;
   let atelierReflector: Reflector | null = null;
   let atelierWaterMaterial: THREE.ShaderMaterial | null = null;
   let boutiqueReflector: Reflector | null = null;
@@ -1358,6 +1366,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       person.root.position.set(guest.x, 0, guest.z);
       person.root.rotation.y = Math.atan2(-guest.x, -guest.z);
       atelierGarden.add(person.root);
+      applyMobileCharLayer(person.root);
       atelierSpectators.push(person);
     });
   }
@@ -1786,6 +1795,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       shopper.root.visible = false;
       boutiqueGroup.add(shopper.root);
       csmify(shopper.root);
+      applyMobileCharLayer(shopper.root);
       boutiqueShoppers.push(shopper);
     });
   }
@@ -1831,6 +1841,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       character.root.rotation.y = slotIndex % 2 === 0 ? 0.12 : -0.12;
       boutiqueGroup.add(character.root);
       csmify(character.root);
+      applyMobileCharLayer(character.root);
       boutiqueModels.push({ character, slot: slotIndex });
       if (product.stock > 0) {
         const lookAppearance = defaultAppearance(slotIndex % 2 === 0 ? 'female' : 'male');
@@ -1842,6 +1853,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
         group.rotation.y = rack.yaw;
         boutiqueGroup.add(group);
         csmify(group);
+        applyMobileCharLayer(group);
         boutiqueRacks.push({ group, built });
       }
     });
@@ -1958,7 +1970,7 @@ export async function mountScene(host: HTMLElement, callbacks: SceneCallbacks = 
       envMapIntensity: 0.55,
     });
     ownedMaterials.push(deckSideMat);
-    if (deckSideHeight) addParallaxOcclusion(deckSideMat, { heightMap: deckSideHeight, scale: 0.028, steps: 9 });
+    if (deckSideHeight) addParallaxOcclusion(deckSideMat, { heightMap: deckSideHeight, scale: 0.028, steps: mobileLite ? 4 : 9 });
     createMesh(runwayGroup, new THREE.BoxGeometry(2.6, RUNWAY_TOP, 13.9), deckSideMat, [0, RUNWAY_TOP / 2, -4.3], [0, 0, 0], [1, 1, 1], true, true);
 
     const runwayFloor = createMesh(runwayGroup, new THREE.PlaneGeometry(2.44, 13.62), runwayFloorMat, [0, RUNWAY_TOP + 0.012, -4.3], [-Math.PI / 2, 0, 0], [1, 1, 1], false, true);
@@ -2881,6 +2893,7 @@ diffuseColor.rgb = crowdColor;`);
       character.root.rotation.y = 0;
       runwayModelsGroup.add(character.root);
       csmify(character.root);
+      applyMobileCharLayer(character.root);
       runwayRuntimes.push({ character, lastClip: 'idle', index });
     }
     runwayPostFX?.resetMotion();
@@ -3284,6 +3297,7 @@ diffuseColor.rgb = crowdColor;`);
       atelierWalking = false;
       atelierGroup.add(atelierCharacter.root);
       csmify(atelierCharacter.root);
+      applyMobileCharLayer(atelierCharacter.root);
       atelierAppearanceSig = appearanceSig;
       atelierDesignSig = designSignature(design);
     } else {
@@ -3291,6 +3305,7 @@ diffuseColor.rgb = crowdColor;`);
       if (designSig !== atelierDesignSig) {
         atelierCharacter.setOutfit(design);
         csmify(atelierCharacter.root);
+        applyMobileCharLayer(atelierCharacter.root);
         atelierDesignSig = designSig;
       }
       if (options.pose && !atelierWalking && options.pose !== atelierCharacter.clip) atelierCharacter.setClip(options.pose, 0.3);
@@ -3517,12 +3532,18 @@ diffuseColor.rgb = crowdColor;`);
   function effectiveMaxPixelRatio(): number {
     const dpr = window.devicePixelRatio || 1;
     let cap: number;
-    if (qualityPreset === 'high') cap = 2;
+    if (mobileLite) {
+      // Phones: cap the drawing buffer near CSS pixels; adaptive scaling handles the rest.
+      if (qualityPreset === 'high') cap = 1.25;
+      else if (qualityPreset === 'medium') cap = 1;
+      else if (qualityPreset === 'low') cap = 0.85;
+      else cap = 1;
+    } else if (qualityPreset === 'high') cap = 2;
     else if (qualityPreset === 'medium') cap = 1.5;
     else if (qualityPreset === 'low') cap = 1;
     else cap = 1.5;
-    if (batterySaving) cap = Math.min(cap, 0.85);
-    return Math.max(0.55, Math.min(dpr, cap) * adaptiveScale);
+    if (batterySaving) cap = Math.min(cap, mobileLite ? 0.75 : 0.85);
+    return Math.max(mobileLite ? 0.5 : 0.55, Math.min(dpr, cap) * adaptiveScale);
   }
 
   function rendererPixelRatio(): number {
@@ -3547,7 +3568,9 @@ diffuseColor.rgb = crowdColor;`);
 
   function applyShadowQuality(): void {
     const shadowsEnabled = !batterySaving && (qualityPreset !== 'low' || adaptiveScale > 0.7);
-    const size = qualityPreset === 'high' ? 2048 : qualityPreset === 'low' ? 512 : 1024;
+    const size = mobileLite
+      ? (qualityPreset === 'low' ? 384 : 512)
+      : (qualityPreset === 'high' ? 2048 : qualityPreset === 'low' ? 512 : 1024);
     if (cascadedShadows) {
       cascadedShadows.setShadowQuality(shadowsEnabled, size);
     } else {
@@ -3558,7 +3581,9 @@ diffuseColor.rgb = crowdColor;`);
         (keyLight.shadow as { map?: THREE.WebGLRenderTarget | null }).map = null;
       }
     }
-    const reflectionSize = qualityPreset === 'high' ? 1024 : qualityPreset === 'low' ? 512 : 640;
+    const reflectionSize = mobileLite
+      ? (qualityPreset === 'low' ? 192 : 256)
+      : (qualityPreset === 'high' ? 1024 : qualityPreset === 'low' ? 512 : 640);
     for (const reflector of [runwayReflector, atelierReflector, boutiqueReflector]) {
       if (!reflector) continue;
       const target = reflector.getRenderTarget();
@@ -3712,11 +3737,13 @@ diffuseColor.rgb = crowdColor;`);
       statFrames = 0;
       statWindowStart = now;
       if (qualityPreset !== 'high') {
-        if (lastFps < 27) {
+        const lowFpsTarget = mobileLite ? 32 : 27;
+        const minAdaptive = mobileLite ? 0.5 : 0.6;
+        if (lastFps < lowFpsTarget) {
           lowFpsTimer += windowSeconds;
           highFpsTimer = 0;
-          if (lowFpsTimer >= 1.0 && adaptiveScale > 0.6) {
-            adaptiveScale = Math.max(0.6, adaptiveScale - 0.1);
+          if (lowFpsTimer >= (mobileLite ? 0.5 : 1.0) && adaptiveScale > minAdaptive) {
+            adaptiveScale = Math.max(minAdaptive, adaptiveScale - 0.1);
             lowFpsTimer = 0;
             applyQualitySettings();
           }
@@ -3790,6 +3817,22 @@ diffuseColor.rgb = crowdColor;`);
   runwayGroup.visible = false;
   syncAtelierSetVisibility();
   applyStageForMode(mode);
+
+  // Warm the shader programs of all three stages in the background (KHR_parallel_shader_compile)
+  // so switching to Boutique/Runway does not stall the WebView compiling pipelines on mobile.
+  if (webglRenderer && typeof webglRenderer.compileAsync === 'function') {
+    const warmShaders = (): void => {
+      if (disposed) return;
+      try {
+        void webglRenderer.compileAsync(scene, camera).catch(() => {});
+      } catch {
+        /* shader warm-up is best-effort */
+      }
+    };
+    const idleWindow = window as unknown as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number };
+    if (typeof idleWindow.requestIdleCallback === 'function') idleWindow.requestIdleCallback(warmShaders, { timeout: 3500 });
+    else window.setTimeout(warmShaders, 1500);
+  }
 
   const api: FashionScene = {
     get mode() { return mode; },

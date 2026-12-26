@@ -1,6 +1,6 @@
-# Praha Fashion Tycoon v0.6.0
+# Praha Fashion Tycoon v0.6.1
 
-> Release status: **v0.6.0 pre-release** — a signed release APK (project release keystore, APK Signature Scheme v2) and a debug-signed installable APK are provided. See [docs/RELEASE_NOTES_v0.6.0.md](docs/RELEASE_NOTES_v0.6.0.md).
+> Release status: **v0.6.1 pre-release** — a signed release APK (project release keystore, APK Signature Scheme v2, landscape-only Android app) and a debug-signed installable APK are provided. See [docs/RELEASE_NOTES_v0.6.1.md](docs/RELEASE_NOTES_v0.6.1.md).
 
 An offline-capable 3D fashion-business simulator built with TypeScript, Vite, Three.js, a Web Worker simulation and Capacitor Android. Garments, fabrics and most of the character are generated procedurally in code; the face uses a bundled morph-target head model (Face Cap, from the Three.js examples) with ARKit-style blendshapes for expressions, tinted to match the body skin tone, with procedural PBR eyes. Draped garment panels (dress drape, saree pallu, lehenga dupatta, wedding veil) run a lightweight Verlet cloth simulation with body-collision capsules. The runway is a photoscanned PBR stage (marble, steel plate and granite maps from Poly Haven) with planar dynamic reflections, a clearcoat flake shader, parallax-occluded panels, leaf translucency, cascaded shadow maps, a CPU ripple simulation in the mirror pools, volumetric smoke, heat haze, god rays and per-object motion blur.
 
@@ -81,14 +81,15 @@ Designs are stored on each product as a `GarmentDesign` (see `src/fashion.ts`). 
 ### Rendering, performance and offline
 
 - The Three.js scene is lazy-loaded (`scene-*.js` chunk); the entry bundle is ~91 kB minified. WebGPU (`WebGPURenderer`) is attempted first when the browser exposes `navigator.gpu` and `VideoFrame`; WebGL2 is used otherwise or if WebGPU initialization fails.
+- **Mobile profile (v0.6.1, WebGL2):** on phones (`lowPowerRendering`) the renderer uses lighter PCSS/cloud shaders, 2×512² cascades, 256² reflections, a 1.0 pixel-ratio cap with 0.5 adaptive floor, 4-step POM, skips the GTAO/bloom/refraction passes, halves particles/grass/cliffs/grove growth, keeps characters out of the reflection pass and warms shaders in the background with `compileAsync`. The Android app is landscape-only with system-bar insets handled in `MainActivity`, and phone landscape docks the designer panel beside the stage.
 - **Rendering pipeline (v0.5–v0.6, WebGL2):** three-cascade CSM shadows (`three/addons/csm`) replace the key-light shadow in every mode, with a PCSS soft-shadow shader patch; a planar `Reflector` renders the active stage into an HDR half-float target sampled by marble floors/decks and water with Fresnel weighting; the clearcoat flake shader adds micro-glints; steep parallax occlusion mapping drives the steel-plate body and scanned stone; the water shader combines refraction, flow-map foam, ripple simulation and caustics; the shared cinematic composer (`runwayPostFX.setStage` switches reflector, water material, GTAO hidden list, motion-blur root and god anchors per mode) runs `RenderPass → GTAOPass → cinematic pass (motion blur, heat haze, god rays) → UnrealBloomPass → OutputPass`. The sky dome renders a volumetric cloud deck with palette presets; scenery lives on layer 1 so reflection/refraction cameras (layer 0) skip it. Low quality and battery saving use the direct render path.
 - Material patches go through a single hook pipeline so CSM, clearcoat flakes, planar reflections, parallax, leaf translucency, crowd animation and face skin matching can all coexist on one material; thumbnail rendering swaps cached CSM materials for plain clones.
 - ACES Filmic tone mapping, PCF soft shadows, contact shadows, a PMREM studio environment generated once from a procedural softbox room (used by studio, boutique and thumbnail rendering), key/fill/rim lights, 360° neutral studio cyclorama (all camera angles stay inside the studio), single-draw-call shader-animated audience, pooled camera flashes, shared caches for fabric materials/patterns and shared hardware geometry, high/low character LOD, frustum culling, and explicit geometry/mesh disposal.
 - Quality presets (Auto/High/Medium/Low), adaptive pixel ratio based on measured wall-clock FPS, battery-saving mode (30 FPS cap, 0.85× pixel cap, shadows off), and low-memory mode are available under **Reports → Performance & battery**.
 - Graphics context loss triggers a scene rebuild while preserving UI and game state; the page pauses rendering when hidden and resumes on return.
 - Saves use IndexedDB with localStorage fallback. Version-1 saves migrate automatically; legacy version-2 saves without design fields are normalized with default cotton designs that preserve their original colour, category, price and production cost. Save schema remains version 2.
-- In production the service worker (`cache v8`) caches the app shell and same-origin assets on demand for offline play, including the face model, KTX2 transcoder and photoscanned runway textures fetched at runtime.
-- Android: Capacitor app `com.praha.fashiontycoon`, version `0.6.0` (code 8), minSdk 24, target/compileSdk 36, branded adaptive/round/legacy icons and portrait/landscape splash screens. Native `MainActivity.onBackPressed` calls `window.__prahaHandleBack()` to return to the atelier before exiting. The bundle contains no native ABI libraries, so the APK is architecture-independent (ARM64 compatible).
+- In production the service worker (`cache v9`) caches the app shell and same-origin assets on demand for offline play, including the face model, KTX2 transcoder and photoscanned runway textures fetched at runtime.
+- Android: Capacitor app `com.praha.fashiontycoon`, version `0.6.1` (code 9), landscape-only (`sensorLandscape`), edge-to-edge system-bar insets handled in `MainActivity`, minSdk 24, target/compileSdk 36, branded adaptive/round/legacy icons and portrait/landscape splash screens. Native `MainActivity.onBackPressed` calls `window.__prahaHandleBack()` to return to the atelier before exiting. The bundle contains no native ABI libraries, so the APK is architecture-independent (ARM64 compatible).
 
 ## Verification
 
@@ -99,9 +100,9 @@ See [docs/TEST_REPORT.md](docs/TEST_REPORT.md) and [docs/PERFORMANCE.md](docs/PE
 - `npm run build`: passed (production chunks: entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,599.61 kB; bundled `models/facecap.glb` 325 KB, `basis/` transcoder 570 KB and `textures/` photoscanned maps ~4.5 MB).
 - `npm run android:sync`: passed.
 - Gradle `clean assembleDebug assembleRelease --no-daemon`: **BUILD SUCCESSFUL** (220 tasks; JDK 21, Build-Tools 36.0.0).
-- APK verification: package `com.praha.fashiontycoon`, label `Praha Fashion Tycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, target/compileSdk 36, launch activity `com.praha.fashiontycoon.MainActivity`, zip integrity OK; debug APK verifies with APK Signature Scheme v2 using the Android Debug certificate; release APK verifies with APK Signature Scheme v2 using the project release keystore (`CN=Praha Fashion Tycoon, OU=Mobile, O=Praha Atelier, L=Prague, C=CZ`, cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`).
-  - `PrahaFashionTycoon-v0.6.0-universal-debug.apk` — 10,546,879 bytes — SHA-256 `266d6a918e3f74bb31c9c208bf8079a2a1fcf75df3b191ceb63b004c9ccc5bd4`
-  - `PrahaFashionTycoon-v0.6.0-universal-release.apk` — 9,209,539 bytes — SHA-256 `ed1fdd24567a37b3db407129efe3aae401f91a15a1ebbfa12ae4212e9caec483`
+- APK verification: package `com.praha.fashiontycoon`, label `Praha Fashion Tycoon`, versionName `0.6.1`, versionCode `9`, minSdk 24, target/compileSdk 36, launch activity `com.praha.fashiontycoon.MainActivity`, manifest `screenOrientation=sensorLandscape`, zip integrity OK; debug APK verifies with APK Signature Scheme v2 using the Android Debug certificate; release APK verifies with APK Signature Scheme v2 using the project release keystore (`CN=Praha Fashion Tycoon, OU=Mobile, O=Praha Atelier, L=Prague, C=CZ`, cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`).
+  - `PrahaFashionTycoon-v0.6.1-universal-debug.apk` — 10,549,243 bytes — SHA-256 `dd04a70f8af5fcea55dfca25d931460119c07872fabfc0928ae50eef290b2363`
+  - `PrahaFashionTycoon-v0.6.1-universal-release.apk` — 9,210,803 bytes — SHA-256 `b5344c353b60f86f9a0848fa208bd450da8aa8974041fa7de49df511820e28b6`
 - Browser verification on this Mac (WebGL2, 1280×800 and phone 393×852): app loads with scanned face model, no console errors in Atelier, Boutique or Runway; Atelier ~48–60 FPS, Boutique ~38–55 FPS, Runway ~20–32 FPS reported in the headless test browser with adaptive pixel-ratio scaling (0.90–1.00×); the new palace-garden scenes, volumetric clouds, waterfalls, koi moats/ponds, god rays and walk cycle were inspected, with screenshots `atelier-palace-courtyard.jpg`, `boutique-palace-terrace.jpg`, `runway-palace-garden.jpg` saved in `docs/screenshots/`.
 - Graphify code graph refreshed after the rebuild: 1,014 nodes, 2,679 edges, 58 communities.
 
@@ -130,10 +131,10 @@ Outputs:
 - `android/app/build/outputs/apk/debug/app-debug.apk` (signed with the debug key, installable)
 - `android/app/build/outputs/apk/release/app-release.apk` (signed release build)
 - Verified delivery copies:
-  - `artifacts/v0.6.0/PrahaFashionTycoon-v0.6.0-universal-debug.apk`
-  - `artifacts/v0.6.0/PrahaFashionTycoon-v0.6.0-universal-release.apk`
-  - `artifacts/v0.6.0/SHA256SUMS.txt`
-  - `artifacts/v0.6.0/RELEASE-NOTES-v0.6.0.md`
+  - `artifacts/v0.6.1/PrahaFashionTycoon-v0.6.1-universal-debug.apk`
+  - `artifacts/v0.6.1/PrahaFashionTycoon-v0.6.1-universal-release.apk`
+  - `artifacts/v0.6.1/SHA256SUMS.txt`
+  - `artifacts/v0.6.1/RELEASE-NOTES-v0.6.1.md`
 - The APK contains no native ABI libraries, so the single universal APK is architecture-independent and ARM64-compatible.
 
 ## Deliverables
@@ -142,9 +143,9 @@ Outputs:
 - Gameplay screenshots in [docs/screenshots](docs/screenshots)
 - Test report: [docs/TEST_REPORT.md](docs/TEST_REPORT.md)
 - Performance report: [docs/PERFORMANCE.md](docs/PERFORMANCE.md)
-- Release notes: [docs/RELEASE_NOTES_v0.6.0.md](docs/RELEASE_NOTES_v0.6.0.md)
+- Release notes: [docs/RELEASE_NOTES_v0.6.1.md](docs/RELEASE_NOTES_v0.6.1.md)
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
-- Android APKs and checksums in [artifacts/v0.6.0](artifacts/v0.6.0)
+- Android APKs and checksums in [artifacts/v0.6.1](artifacts/v0.6.1)
 - Updated project graph locally in `graphify-out/` (regenerated with Graphify, ignored by Git)
 
 ## Known limitations
