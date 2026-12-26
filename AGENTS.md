@@ -24,7 +24,7 @@
 - `public/models/facecap.glb`, `public/basis/` — bundled Three.js example face model (Face Cap) and KTX2 transcoder.
 - `public/textures/` — Poly Haven CC0 photoscanned PBR maps (`marble_01`, `metal_plate_02`, `granite_tile_02`; diff/nor_gl/rough/disp 1k JPGs) and attribution README used by the runway stage.
 - `test/*.ts` — 33 node:test suites.
-- `android/` — Capacitor 8.7.2 shell, versionName `0.6.0`, versionCode 8.
+- `android/` — Capacitor 8.7.2 shell, versionName `0.6.0`, versionCode 8; release signing loads optional local `android/keystore.properties` + `android/keystore/praha-release.jks` (gitignored).
 - `docs/`, `artifacts/v0.6.0/`, `graphify-out/` — reports, screenshots, release artifacts and code graph.
 
 ## Invariants

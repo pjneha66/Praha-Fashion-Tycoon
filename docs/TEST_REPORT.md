@@ -12,7 +12,7 @@ Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 ·
 | Capacitor sync | `npm run android:sync` | Passed |
 | Android Gradle build | `./gradlew clean assembleDebug assembleRelease --no-daemon` (JDK 21, Build-Tools 36.0.0) | **BUILD SUCCESSFUL** (220 tasks) |
 | APK badge | `aapt dump badging` | `com.praha.fashiontycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, targetSdk 36 |
-| APK integrity / signature | `unzip -t`, `apksigner verify` | Integrity OK; debug APK verifies with APK Signature Scheme v2; release APK unsigned |
+| APK integrity / signature | `unzip -t`, `apksigner verify` | Integrity OK; debug APK and release APK both verify with APK Signature Scheme v2 (release signer `CN=Praha Fashion Tycoon`, cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`) |
 | Code graph | `graphify update . --force` | 1,014 nodes, 2,679 edges, 58 communities |
 
 ### APK artifacts (v0.6.0)
@@ -20,7 +20,7 @@ Date: 2026-12-26 · Branch: `feature/fashion-tycoon-roadmap` · Node v22.23.2 ·
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
 | `PrahaFashionTycoon-v0.6.0-universal-debug.apk` | 10,546,879 | `266d6a918e3f74bb31c9c208bf8079a2a1fcf75df3b191ceb63b004c9ccc5bd4` |
-| `PrahaFashionTycoon-v0.6.0-universal-release-unsigned.apk` | 9,201,347 | `042c44709d95212c6fd54c21d5f273e3e7989f53c25278fdb7898257d5108d75` |
+| `PrahaFashionTycoon-v0.6.0-universal-release.apk` | 9209539 | `ed1fdd24567a37b3db407129efe3aae401f91a15a1ebbfa12ae4212e9caec483` |
 
 ## Browser / visual checks (shared Chromium, WebGL2)
 

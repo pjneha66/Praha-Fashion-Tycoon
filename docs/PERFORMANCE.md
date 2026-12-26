@@ -10,7 +10,7 @@ Measurements from the shared Chromium browser on this Mac (WebGL2), 1280×800 de
 | Boutique (palace terrace + koi pond + composer) | 38–55 FPS reported at 1.00× |
 | Runway (palace garden + composer + reflection + refraction + GTAO + bloom) | ~20–32 FPS reported in the headless browser; adaptive pixel ratio settles around 0.90–1.00× |
 | Initial load | No console errors; face model, KTX2 transcoder, sky PMREM environments and three photoscanned texture sets loaded before first frame; procedural garden textures generated lazily and cached |
-| Android APK | Debug 10.55 MB, release unsigned 9.20 MB (includes ~4.5 MB photoscanned textures, no native ABI libraries) |
+| Android APK | Debug 10.55 MB, signed release 9.21 MB (includes ~4.5 MB photoscanned textures, no native ABI libraries) |
 
 ## What v0.6 adds and how it is kept affordable
 

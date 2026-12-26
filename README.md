@@ -1,6 +1,6 @@
 # Praha Fashion Tycoon v0.6.0
 
-> Release status: **v0.6.0 release candidate (pre-release)** — Android release signing is not configured; an unsigned release APK and a debug-signed installable APK are provided. See [docs/RELEASE_NOTES_v0.6.0.md](docs/RELEASE_NOTES_v0.6.0.md).
+> Release status: **v0.6.0 pre-release** — a signed release APK (project release keystore, APK Signature Scheme v2) and a debug-signed installable APK are provided. See [docs/RELEASE_NOTES_v0.6.0.md](docs/RELEASE_NOTES_v0.6.0.md).
 
 An offline-capable 3D fashion-business simulator built with TypeScript, Vite, Three.js, a Web Worker simulation and Capacitor Android. Garments, fabrics and most of the character are generated procedurally in code; the face uses a bundled morph-target head model (Face Cap, from the Three.js examples) with ARKit-style blendshapes for expressions, tinted to match the body skin tone, with procedural PBR eyes. Draped garment panels (dress drape, saree pallu, lehenga dupatta, wedding veil) run a lightweight Verlet cloth simulation with body-collision capsules. The runway is a photoscanned PBR stage (marble, steel plate and granite maps from Poly Haven) with planar dynamic reflections, a clearcoat flake shader, parallax-occluded panels, leaf translucency, cascaded shadow maps, a CPU ripple simulation in the mirror pools, volumetric smoke, heat haze, god rays and per-object motion blur.
 
@@ -99,9 +99,9 @@ See [docs/TEST_REPORT.md](docs/TEST_REPORT.md) and [docs/PERFORMANCE.md](docs/PE
 - `npm run build`: passed (production chunks: entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,599.61 kB; bundled `models/facecap.glb` 325 KB, `basis/` transcoder 570 KB and `textures/` photoscanned maps ~4.5 MB).
 - `npm run android:sync`: passed.
 - Gradle `clean assembleDebug assembleRelease --no-daemon`: **BUILD SUCCESSFUL** (220 tasks; JDK 21, Build-Tools 36.0.0).
-- APK verification: package `com.praha.fashiontycoon`, label `Praha Fashion Tycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, target/compileSdk 36, launch activity `com.praha.fashiontycoon.MainActivity`, zip integrity OK; debug APK verifies with APK Signature Scheme v2 using the Android Debug certificate; release APK is unsigned (release candidate).
+- APK verification: package `com.praha.fashiontycoon`, label `Praha Fashion Tycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, target/compileSdk 36, launch activity `com.praha.fashiontycoon.MainActivity`, zip integrity OK; debug APK verifies with APK Signature Scheme v2 using the Android Debug certificate; release APK verifies with APK Signature Scheme v2 using the project release keystore (`CN=Praha Fashion Tycoon, OU=Mobile, O=Praha Atelier, L=Prague, C=CZ`, cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`).
   - `PrahaFashionTycoon-v0.6.0-universal-debug.apk` — 10,546,879 bytes — SHA-256 `266d6a918e3f74bb31c9c208bf8079a2a1fcf75df3b191ceb63b004c9ccc5bd4`
-  - `PrahaFashionTycoon-v0.6.0-universal-release-unsigned.apk` — 9,201,347 bytes — SHA-256 `042c44709d95212c6fd54c21d5f273e3e7989f53c25278fdb7898257d5108d75`
+  - `PrahaFashionTycoon-v0.6.0-universal-release.apk` — 9,209,539 bytes — SHA-256 `ed1fdd24567a37b3db407129efe3aae401f91a15a1ebbfa12ae4212e9caec483`
 - Browser verification on this Mac (WebGL2, 1280×800 and phone 393×852): app loads with scanned face model, no console errors in Atelier, Boutique or Runway; Atelier ~48–60 FPS, Boutique ~38–55 FPS, Runway ~20–32 FPS reported in the headless test browser with adaptive pixel-ratio scaling (0.90–1.00×); the new palace-garden scenes, volumetric clouds, waterfalls, koi moats/ponds, god rays and walk cycle were inspected, with screenshots `atelier-palace-courtyard.jpg`, `boutique-palace-terrace.jpg`, `runway-palace-garden.jpg` saved in `docs/screenshots/`.
 - Graphify code graph refreshed after the rebuild: 1,014 nodes, 2,679 edges, 58 communities.
 
@@ -123,13 +123,15 @@ cd android
 
 If `android/local.properties` is missing, create it with `sdk.dir=/absolute/path/to/Android/sdk` (it is local-only and ignored by Git).
 
+Release signing is loaded from `android/keystore.properties` when present (local-only, gitignored) with `storeFile=keystore/praha-release.jks`, `storePassword`, `keyAlias` and `keyPassword`; the keystore lives in `android/keystore/praha-release.jks`. Without that file Gradle builds an unsigned release APK. Keep both files backed up: the same key is required to sign updates for an installed copy of the app.
+
 Outputs:
 
 - `android/app/build/outputs/apk/debug/app-debug.apk` (signed with the debug key, installable)
-- `android/app/build/outputs/apk/release/app-release-unsigned.apk` (unsigned release build)
+- `android/app/build/outputs/apk/release/app-release.apk` (signed release build)
 - Verified delivery copies:
   - `artifacts/v0.6.0/PrahaFashionTycoon-v0.6.0-universal-debug.apk`
-  - `artifacts/v0.6.0/PrahaFashionTycoon-v0.6.0-universal-release-unsigned.apk`
+  - `artifacts/v0.6.0/PrahaFashionTycoon-v0.6.0-universal-release.apk`
   - `artifacts/v0.6.0/SHA256SUMS.txt`
   - `artifacts/v0.6.0/RELEASE-NOTES-v0.6.0.md`
 - The APK contains no native ABI libraries, so the single universal APK is architecture-independent and ARM64-compatible.
@@ -151,7 +153,7 @@ Outputs:
 - **WebGPU was not exercised in the test browser**: it reported no `navigator.gpu`/`VideoFrame`, so the verified path is the WebGL2 fallback. The v0.5–v0.6 effects (CSM/PCSS, planar reflection, ripple simulation, refraction, GTAO/bloom post-processing, sky dome/clouds) and photoscanned/procedural garden path are enabled only on WebGL2; WebGPU initialization falls back to the standard direct render path.
 - Performance numbers in `docs/PERFORMANCE.md` are measurements from this Mac's browser, not benchmark results for mid-range Android hardware.
 - The photoscanned textures add ~4.5 MB to the APK; procedural fallbacks are used if a texture fails to load. The audience and scanned face remain stylised rather than photorealistic.
-- **Release signing is not configured**: the release APK is unsigned (release candidate) and the debug APK is signed with the debug keystore and installable for testing. A production signing key is not included.
+- **Release signing keystore is local**: `android/keystore/praha-release.jks` and `android/keystore.properties` are gitignored, so a fresh clone builds an unsigned release APK unless the keystore is copied over. The debug APK is signed with the debug keystore and installable for testing.
 - Offline service-worker registration is production-only; it is skipped in the dev server and when the browser lacks the Service Worker API. A live disconnected reload was not executable in the automated browser used here (it reported no `navigator.serviceWorker`).
 - **Visual quality**: the character uses a scanned morph-target head whose luminance is tinted to match the body skin material, procedural PBR eyes, strand-detailed procedural hair and a skinned body; garments have tailored collars, trims, seams, fabric maps and simulated drapes. It is still a stylized real-time result rather than a photogrammetry-grade avatar; cloth simulation covers selected drape panels (not full-skirt collision), and rigid garment pieces can still show fit artefacts in extreme poses. Automated visual inspection covered the default outfits, selected garment previews (dress, lehenga, saree, suit), the runway crowd and the phone layout; it was not a frame-by-frame QA of all 18 categories × 13 fabrics × 10 poses.
 - The application has one boutique floor scene with up to four displayed collections rather than multiple separately explorable boutique interiors.

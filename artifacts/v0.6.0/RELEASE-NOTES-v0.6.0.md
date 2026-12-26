@@ -1,6 +1,6 @@
 # Praha Fashion Tycoon v0.6.0 — release notes
 
-Release date: 2026-12-26 · Tag: `v0.6.0` · Status: **pre-release (release APK unsigned)**
+Release date: 2026-12-26 · Tag: `v0.6.0` · Status: **pre-release (release APK signed with the release keystore)**
 
 Palace-garden worlds for all three stages (runway, atelier, boutique) with the full rendering technique set requested for the environment rebuild, plus a rebuilt walking gait.
 
@@ -39,7 +39,7 @@ Palace-garden worlds for all three stages (runway, atelier, boutique) with the f
 
 - `npm test`: **33/33 passing** · `npm run typecheck`: passed · `npm run build`: passed (entry 90.61 kB, CSS 29.50 kB, worker 27.03 kB, lazy scene 1,599.61 kB).
 - `npm run android:sync` and Gradle `clean assembleDebug assembleRelease --no-daemon` (JDK 21, Build-Tools 36.0.0): **BUILD SUCCESSFUL** (220 tasks).
-- APK: `com.praha.fashiontycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, targetSdk 36; debug APK v2-signed, release APK unsigned; zip integrity OK.
+- APK: `com.praha.fashiontycoon`, versionName `0.6.0`, versionCode `8`, minSdk 24, targetSdk 36; debug APK and release APK both verify with APK Signature Scheme v2 (release signer `CN=Praha Fashion Tycoon, OU=Mobile, O=Praha Atelier, L=Prague, C=CZ`, cert SHA-256 `4f0b7cb79c51ff2287f99dfe94ed360de841514eb7ef4c8ca93309782b0a0a91`); zip integrity OK.
 - Browser (WebGL2, 1280×800 and phone 393×852): no console errors in Atelier, Boutique or Runway; Atelier ~48–60 FPS, Boutique ~38–55 FPS, Runway ~20–32 FPS reported in the headless test browser with adaptive pixel-ratio scaling (0.90–1.00×); walk cycle checked in side-view frame captures; new screenshots `atelier-palace-courtyard.jpg`, `boutique-palace-terrace.jpg`, `runway-palace-garden.jpg` in `docs/screenshots/`.
 - Graphify graph refreshed: 1,014 nodes, 2,679 edges, 58 communities.
 
@@ -48,14 +48,14 @@ Palace-garden worlds for all three stages (runway, atelier, boutique) with the f
 | Asset | Size | SHA-256 |
 | --- | --- | --- |
 | `PrahaFashionTycoon-v0.6.0-universal-debug.apk` | 10,546,879 bytes | `266d6a918e3f74bb31c9c208bf8079a2a1fcf75df3b191ceb63b004c9ccc5bd4` |
-| `PrahaFashionTycoon-v0.6.0-universal-release-unsigned.apk` | 9,201,347 bytes | `042c44709d95212c6fd54c21d5f273e3e7989f53c25278fdb7898257d5108d75` |
+| `PrahaFashionTycoon-v0.6.0-universal-release.apk` | 9,209,539 bytes | `ed1fdd24567a37b3db407129efe3aae401f91a15a1ebbfa12ae4212e9caec483` |
 | `SHA256SUMS.txt` | — | checksums for both APKs |
 
-The debug APK is signed with the Android debug keystore and installable for testing; the release APK is unsigned (pre-release).
+The debug APK is signed with the Android debug keystore and installable for testing; the release APK is signed with the project release keystore (kept locally in `android/keystore/praha-release.jks` with `android/keystore.properties`, both gitignored) and can be installed or uploaded to a store.
 
 ## Known limitations
 - Not device-tested on Android hardware/emulator; WebGPU path not runtime-tested. CSM, planar reflections, GTAO/bloom post-processing and refraction are WebGL2-only; the WebGPU fallback uses the direct render path.
 - Cinematic post-processing (GTAO, bloom, god rays, heat haze) is disabled on Low quality and battery saving.
 - Performance figures are from the shared headless Chromium browser on this Mac, not Android hardware; adaptive pixel-ratio scaling and quality presets remain available.
 - Photoscanned face, audience and guests remain stylised; cloth simulation covers selected drape panels only.
-- Release signing is not configured; release APK is unsigned.
+- The release keystore is local (gitignored); back up `android/keystore/praha-release.jks` and `android/keystore.properties` before moving the project or publishing updates, otherwise future releases cannot be signed with the same key.

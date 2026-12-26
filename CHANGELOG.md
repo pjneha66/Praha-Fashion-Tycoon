@@ -16,6 +16,11 @@ All notable changes to Praha Fashion Tycoon are documented in this file. The for
 ### Changed
 
 - Android version `0.6.0` (code 8); service-worker cache v8; README, AGENTS, test/performance reports, release notes, screenshots and Graphify graph refreshed (1,014 nodes, 2,679 edges, 58 communities).
+- Release signing configured: `android/app/build.gradle` loads optional local `android/keystore.properties` + `android/keystore/praha-release.jks` (both gitignored) to build a signed release APK.
+
+### Fixed
+
+- Walk cycle: hips crouch for reachable IK foot targets/knee bend, world-space foot roll (heel strike, flat stance, toe-off, swing) and ankle lock, IK phase follows mixer time scale and movement speeds match stride.
 
 ## [0.5.0] — 2026-12-26
 
